@@ -5,6 +5,22 @@
 This repository is the ZMK configuration for roBa. Before implementation work,
 inspect Git status, existing docs, and the current keymap structure.
 
+## AI Keymap Context
+
+Before reading the full `config/roBa.keymap`, run:
+
+```powershell
+pwsh.exe -NoProfile -File tools/Test-KeymapAiModel.ps1
+```
+
+If the check passes, use `keymap/ai-keymap-model.yaml` as the first context
+source for layers, combos, Tap & Hold semantics, and ZMK/QMK migration
+boundaries. Read `docs/ROBA_KEYMAP_MAP.md` and only the relevant keymap section
+when exact bindings or edits are required.
+
+If the check fails, inspect the keymap diff and update the semantic model before
+trusting it. Never resolve drift by changing only the stored hash.
+
 ## Documentation Must Stay In Sync
 
 When changing any of the following, update the related documentation in the same
