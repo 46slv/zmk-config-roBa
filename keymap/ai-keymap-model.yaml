@@ -1,0 +1,156 @@
+schema_version: 1
+model_role: ai_context_index
+source:
+  zmk_keymap: config/roBa.keymap
+  sha256: 6476c10f38a1943514c6d5b835e1fb52980683f064291e484b188c3827b478f3
+  detailed_map: docs/ROBA_KEYMAP_MAP.md
+  research_notes: docs/ZMK_RESEARCH_NOTES.md
+  generated: false
+  rule: If the hash is stale, inspect the source diff before trusting this model.
+
+intent:
+  canonical_semantics: This file describes user intent and migration semantics.
+  firmware_source_of_truth: config/roBa.keymap
+  targets: [zmk, qmk]
+  non_goal: This file does not generate firmware yet.
+
+physical_layout:
+  key_count: 43
+  position_numbering: Zero-based ZMK binding order, shared by all layers.
+  row_lengths: [10, 12, 12, 9]
+  combo_identity: physical_positions
+  warning: Letter labels are not stable combo identities when the base layout changes.
+
+layers:
+  - {id: 0, name: DEFAULT, role: main_onishi}
+  - {id: 1, name: LANG1_EAGER_TAP_DANCE, role: language_helper}
+  - {id: 2, name: NUMPAD_AND_ARROWS, role: numpad_navigation}
+  - {id: 3, name: FUNCTIONS_AND_SYMBOLS, role: functions_symbols}
+  - {id: 4, name: MISC, role: window_app_navigation}
+  - {id: 5, name: ALT_TAB, role: alt_tab_navigation}
+  - {id: 6, name: CTRL_TAB, role: ctrl_tab_navigation}
+  - {id: 7, name: MOUSE, role: auto_mouse_buttons}
+  - {id: 8, name: MEDIA, role: media}
+  - {id: 9, name: EXTRA_FINCTIONS, role: f13_f24}
+  - {id: 10, name: CONFIGURATION, role: bluetooth_output_reset}
+  - {id: 11, name: SCROLL, role: trackball_scroll_and_arrows}
+
+tap_hold_defaults:
+  mod_tap:
+    zmk: {behavior: "&mt", tapping_term_ms: 200, quick_tap_ms: 250, flavor: balanced}
+    qmk_intent: {kind: mod_tap, tapping_term_ms: 200, interrupt: permissive_hold_like}
+    compatibility: approximate
+  layer_tap:
+    zmk: {behavior: "&lt", tapping_term_ms: 200, quick_tap_ms: 250, flavor: balanced}
+    qmk_intent: {kind: layer_tap, tapping_term_ms: 200, interrupt: permissive_hold_like}
+    compatibility: approximate
+  note: ZMK flavor and QMK tap-hold flags are not one-to-one. Preserve intent and report approximation.
+
+dual_role_keys:
+  - id: default_pos_22_ctrl_z
+    position: 22
+    layers: [0]
+    tap: {type: key, value: Z}
+    hold: {type: modifier, value: LCTRL}
+    zmk: "&mt LCTRL Z"
+    qmk: "LCTL_T(KC_Z)"
+    compatibility: exact_except_timing_policy
+  - id: default_pos_20_mouse_s
+    position: 20
+    layers: [0]
+    tap: {type: key, value: S}
+    hold: {type: layer_momentary, value: MOUSE}
+    zmk: "&lt 7 S"
+    qmk: "LT(_MOUSE, KC_S)"
+    compatibility: exact_except_timing_policy
+  - id: default_pos_32_scroll_j
+    position: 32
+    layers: [0]
+    tap: {type: key, value: J}
+    hold: {type: layer_momentary, value: SCROLL}
+    zmk: "&lt 11 J"
+    qmk: "LT(_SCROLL, KC_J)"
+    compatibility: exact_except_timing_policy
+  - id: default_thumb_muhenkan
+    position: 40
+    layers: [0]
+    tap: {type: sequence, value: [INT_MUHENKAN, exit_AML]}
+    hold: {type: layer_momentary, value: FUNCTIONS_AND_SYMBOLS}
+    zmk: "&lt_exit_AML_on_tap 3 INT_MUHENKAN"
+    qmk: custom_process_record
+    compatibility: custom
+  - id: default_thumb_henkan
+    position: 41
+    layers: [0]
+    tap: {type: sequence, value: [INT_HENKAN, exit_AML]}
+    hold: {type: macro, value: mo2_with_forced_exit}
+    zmk: "&lt_henkan_to_0 2 INT_HENKAN"
+    qmk: custom_process_record
+    compatibility: custom
+  - id: numpad_pos_22_shift_kp0
+    position: 22
+    layers: [2]
+    tap: {type: key, value: KP_NUMBER_0}
+    hold: {type: modifier, value: LEFT_SHIFT}
+    zmk: "&mt LEFT_SHIFT KP_NUMBER_0"
+    qmk: "LSFT_T(KC_KP_0)"
+    compatibility: exact_except_timing_policy
+
+combos:
+  - {id: ai_space, positions: [11, 12], layers: [0, 7], result: "key:SPACE", timeout_ms: 80, prior_idle_ms: 80}
+  - {id: ns_enter, positions: [19, 20], layers: [0, 7], result: "key:ENTER"}
+  - {id: sh_bs, positions: [20, 21], layers: [0, 7], result: "key:BACKSPACE", timeout_ms: 80}
+  - {id: yp_del, positions: [8, 9], layers: all, result: "key:DELETE"}
+  - {id: jb_unsc, positions: [32, 33], layers: [0, 7], result: "key:JP_UNDERSCORE", timeout_ms: 80}
+  - {id: middle_click, positions: [18, 19], layers: [7, 11], result: "mouse:MIDDLE"}
+  - {id: ql_escape, positions: [0, 1], layers: [0, 7], result: "key:ESCAPE", prior_idle_ms: 300}
+  - {id: caps_word, positions: [22, 33], layers: [0], result: "behavior:caps_word", prior_idle_ms: 300}
+  - {id: wr_sq_brkt, positions: [6, 7], layers: [0], result: "macro:paired_square_brackets"}
+  - {id: tn_par_brkt, positions: [18, 19], layers: [0], result: "macro:paired_parentheses"}
+  - {id: dm_cur_brkt, positions: [30, 31], layers: [0], result: "macro:paired_braces"}
+  - {id: ei_tab, positions: [11, 10], layers: all, result: "sequence:TAB+exit_AML"}
+  - {id: l2dm_copy, positions: [30, 31], layers: [2], result: "shortcut:CTRL+C"}
+  - {id: l2mj_paste, positions: [32, 31], layers: [2], result: "shortcut:CTRL+V"}
+  - {id: mj_slash, positions: [31, 32], layers: all, result: "key:SLASH"}
+  - {id: zx_ctrl_z, positions: [22, 23], layers: [0], result: "shortcut:CTRL+Z"}
+  - {id: layer10, positions: [0, 9], layers: all, result: "layer_toggle:CONFIGURATION"}
+
+firmware_specific:
+  zmk_only:
+    - AML through zip_temp_layer and MOUSE layer
+    - trackball input processor chain
+    - roba_scroll external input processor
+    - mouse gesture behavior
+    - rgbled widget
+    - Bluetooth/output/reset behaviors
+    - forced layer-exit macros
+  qmk_translation_policy:
+    physical_key_bindings: translate
+    simple_mod_tap_and_layer_tap: translate_with_policy_warning
+    combos: translate_by_physical_position_then_resolve_reference_keycodes
+    AML_and_pointing: preserve_as_untranslated_requirement
+    custom_macros: emit_manual_port_stub
+
+ai_read_order:
+  routine_keymap_question:
+    - keymap/ai-keymap-model.yaml
+  exact_binding_or_edit:
+    - keymap/ai-keymap-model.yaml
+    - docs/ROBA_KEYMAP_MAP.md
+    - relevant_section_of_config/roBa.keymap
+  scroll_trackball_or_AML:
+    - keymap/ai-keymap-model.yaml
+    - docs/ZMK_RESEARCH_NOTES.md
+    - relevant_section_of_config/roBa.keymap
+
+maintenance:
+  check_command: 'pwsh.exe -NoProfile -File tools/Test-KeymapAiModel.ps1'
+  update_when:
+    - config/roBa.keymap changes
+    - layer ids or roles change
+    - combos change
+    - tap-hold behavior or timing changes
+    - physical layout position order changes
+  required_review:
+    - docs/ROBA_KEYMAP_MAP.md
+    - docs/ZMK_RESEARCH_NOTES.md
