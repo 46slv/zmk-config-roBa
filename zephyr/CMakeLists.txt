@@ -24,8 +24,19 @@ if(CONFIG_SHIELD_ROBA_R OR CONFIG_SHIELD_ROBA_L)
     if(NOT roba_build_set MATCHES "^[A-Za-z0-9_.-]+$")
       message(FATAL_ERROR "Invalid ROBA_BUILD_SET")
     endif()
-    execute_process(COMMAND git rev-parse --verify HEAD
-      WORKING_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/.."
+    get_filename_component(roba_root "${CMAKE_CURRENT_LIST_DIR}/.." REALPATH)
+    set(roba_git git)
+    if("$ENV{GITHUB_ACTIONS}" STREQUAL "true")
+      get_filename_component(roba_checkout "$ENV{GITHUB_WORKSPACE}" REALPATH)
+      if(NOT roba_root STREQUAL roba_checkout)
+        message(FATAL_ERROR "The roBa module does not point to the Actions checkout")
+      endif()
+      # The official builder runs in a container with a distinct uid and HOME.
+      # Trust only its checked-out repository, for these read-only Git commands.
+      list(APPEND roba_git -c "safe.directory=${roba_checkout}")
+    endif()
+    execute_process(COMMAND ${roba_git} rev-parse --verify HEAD
+      WORKING_DIRECTORY "${roba_root}"
       RESULT_VARIABLE roba_git_error OUTPUT_VARIABLE roba_commit
       OUTPUT_STRIP_TRAILING_WHITESPACE)
     string(LENGTH "${roba_commit}" roba_commit_size)
@@ -33,8 +44,11 @@ if(CONFIG_SHIELD_ROBA_R OR CONFIG_SHIELD_ROBA_L)
         OR NOT roba_commit MATCHES "^[a-f0-9]+$")
       message(FATAL_ERROR "A checked-out Git commit is required for a tagged roBa build")
     endif()
-    execute_process(COMMAND git diff-index --quiet HEAD --
-      WORKING_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/.." RESULT_VARIABLE roba_dirty)
+    if("$ENV{GITHUB_ACTIONS}" STREQUAL "true" AND NOT roba_commit STREQUAL "$ENV{GITHUB_SHA}")
+      message(FATAL_ERROR "The roBa checkout does not match the Actions commit")
+    endif()
+    execute_process(COMMAND ${roba_git} diff --quiet HEAD --
+      WORKING_DIRECTORY "${roba_root}" RESULT_VARIABLE roba_dirty)
     if(NOT roba_dirty EQUAL 0)
       message(FATAL_ERROR "Do not tag a roBa build from modified tracked files")
     endif()
