@@ -13,6 +13,8 @@ interface and falls back to encrypted BLE after cable removal.
 - UX and protocol specification: [`docs/WINDOWS_STATUS_APP_SPEC.md`](docs/WINDOWS_STATUS_APP_SPEC.md)
 - Build and implementation notes: [`docs/WINDOWS_STATUS_APP_IMPLEMENTATION_PLAN.md`](docs/WINDOWS_STATUS_APP_IMPLEMENTATION_PLAN.md)
 
+- Build identification and matched rollback files: [roBaのビルド管理](docs/ROBA_BUILD_IDENTITY.md)
+
 The firmware service is read-only. It reports an active-layer bitmask, highest
 active layer, and battery snapshot; it never sends keycodes or typed content.
 

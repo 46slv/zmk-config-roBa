@@ -6,6 +6,7 @@
 
 #include <errno.h>
 #include <string.h>
+#include "roba_build_identity.h"
 
 #include <zephyr/bluetooth/gatt.h>
 #include <zephyr/logging/log.h>
@@ -37,6 +38,7 @@ LOG_MODULE_REGISTER(roba_status, CONFIG_ZMK_LOG_LEVEL);
 
 #if IS_ENABLED(CONFIG_ROBA_STATUS_USB)
 #define ROBA_STATUS_USB_REPORT_ID 1
+#define ROBA_BUILD_USB_REPORT_ID 2
 #define ROBA_STATUS_USB_USAGE_PAGE 0xFF60
 #define ROBA_STATUS_USB_USAGE 0x01
 #endif
@@ -45,6 +47,9 @@ LOG_MODULE_REGISTER(roba_status, CONFIG_ZMK_LOG_LEVEL);
     BT_UUID_128_ENCODE(0x5a0e1000, 0x7c7f, 0x4b52, 0xa8a8, 0x3f5c726f4261)
 #define ROBA_STATUS_CHARACTERISTIC_UUID                                                          \
     BT_UUID_128_ENCODE(0x5a0e1001, 0x7c7f, 0x4b52, 0xa8a8, 0x3f5c726f4261)
+
+static struct bt_uuid_128 roba_status_build_uuid =
+    BT_UUID_INIT_128(BT_UUID_128_ENCODE(0x5a0e1002, 0x7c7f, 0x4b52, 0xa8a8, 0x3f5c726f4261));
 
 static struct bt_uuid_128 roba_status_service_uuid =
     BT_UUID_INIT_128(ROBA_STATUS_SERVICE_UUID);
@@ -84,6 +89,10 @@ static const uint8_t roba_status_usb_report_desc[] = {
     0x95, 0x0C,       // Report Count (12 bytes)
     0x09, 0x02,       // Usage (Status snapshot)
     0x81, 0x02,       // Input (Data, Variable, Absolute)
+    0x85, ROBA_BUILD_USB_REPORT_ID,
+    0x95, ROBA_BUILD_STATUS_SIZE,
+    0x09, 0x03,       // Usage (build identification)
+    0xB1, 0x02,       // Feature (GET_REPORT only)
     0xC0,             // End Collection
 };
 
@@ -91,6 +100,7 @@ static const struct device *status_hid_dev;
 static K_SEM_DEFINE(status_hid_sem, 1, 1);
 static struct roba_status_usb_report status_usb_input_report;
 static struct roba_status_usb_report status_usb_control_report;
+static uint8_t build_usb_control_report[1 + ROBA_BUILD_STATUS_SIZE];
 #endif
 
 static uint16_t sequence;
@@ -113,6 +123,7 @@ static void populate_packet(struct roba_status_packet *packet) {
 #define HID_GET_REPORT_TYPE_MASK 0xff00
 #define HID_GET_REPORT_ID_MASK 0x00ff
 #define HID_REPORT_TYPE_INPUT 0x100
+#define HID_REPORT_TYPE_FEATURE 0x300
 
 static void status_usb_in_ready(const struct device *dev) {
     ARG_UNUSED(dev);
@@ -122,6 +133,15 @@ static void status_usb_in_ready(const struct device *dev) {
 static int status_usb_get_report(const struct device *dev, struct usb_setup_packet *setup,
                                  int32_t *len, uint8_t **data) {
     ARG_UNUSED(dev);
+
+    if ((setup->wValue & HID_GET_REPORT_TYPE_MASK) == HID_REPORT_TYPE_FEATURE &&
+        (setup->wValue & HID_GET_REPORT_ID_MASK) == ROBA_BUILD_USB_REPORT_ID) {
+        build_usb_control_report[0] = ROBA_BUILD_USB_REPORT_ID;
+        roba_build_status(&build_usb_control_report[1]);
+        *len = sizeof(build_usb_control_report);
+        *data = build_usb_control_report;
+        return 0;
+    }
 
     if ((setup->wValue & HID_GET_REPORT_TYPE_MASK) != HID_REPORT_TYPE_INPUT ||
         (setup->wValue & HID_GET_REPORT_ID_MASK) != ROBA_STATUS_USB_REPORT_ID) {
@@ -185,6 +205,13 @@ static ssize_t read_status(struct bt_conn *conn, const struct bt_gatt_attr *attr
     return bt_gatt_attr_read(conn, attr, buf, len, offset, &packet, sizeof(packet));
 }
 
+static ssize_t read_build_status(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf,
+                                 uint16_t len, uint16_t offset) {
+    uint8_t packet[ROBA_BUILD_STATUS_SIZE];
+    roba_build_status(packet);
+    return bt_gatt_attr_read(conn, attr, buf, len, offset, packet, sizeof(packet));
+}
+
 static void status_ccc_changed(const struct bt_gatt_attr *attr, uint16_t value) {
     ARG_UNUSED(attr);
     notifications_enabled = (value == BT_GATT_CCC_NOTIFY);
@@ -200,7 +227,9 @@ BT_GATT_SERVICE_DEFINE(
                            read_status,
                            NULL,
                            NULL),
-    BT_GATT_CCC(status_ccc_changed, BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT));
+    BT_GATT_CCC(status_ccc_changed, BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT),
+    BT_GATT_CHARACTERISTIC(&roba_status_build_uuid.uuid, BT_GATT_CHRC_READ,
+                           BT_GATT_PERM_READ_ENCRYPT, read_build_status, NULL, NULL));
 
 static void notify_status(void) {
     if (!notifications_enabled && !status_usb_ready()) {

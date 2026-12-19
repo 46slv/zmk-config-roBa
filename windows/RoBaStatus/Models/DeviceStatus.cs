@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using RoBaStatus.Protocol;
 
 namespace RoBaStatus.Models;
 
@@ -20,6 +21,25 @@ public sealed class DeviceStatus : INotifyPropertyChanged
     private BatteryReading _leftBattery = BatteryReading.Unknown;
     private string _message = "roBaを探しています…";
     private DateTimeOffset? _lastUpdated;
+    private BuildIdentity _liveBuild = BuildIdentity.Unknown;
+    private BuildIdentity _recordedBuild = BuildIdentity.Unknown;
+
+    public BuildIdentity LiveBuild
+    {
+        get => _liveBuild;
+        set => Set(ref _liveBuild, value, false);
+    }
+
+    public BuildIdentity RecordedBuild
+    {
+        get => _recordedBuild;
+        set => Set(ref _recordedBuild, value, false);
+    }
+
+    public string LiveRightBuild => LiveBuild.Right ?? "未確認";
+    public string LiveLeftBuild => LiveBuild.Left ?? "未確認";
+    public string RecordedRightBuild => RecordedBuild.Right ?? "記録なし";
+    public string RecordedLeftBuild => RecordedBuild.Left ?? "記録なし";
 
     public event PropertyChangedEventHandler? PropertyChanged;
     public event EventHandler? VisualStateChanged;
@@ -125,6 +145,17 @@ public sealed class DeviceStatus : INotifyPropertyChanged
         else if (name is nameof(LastUpdated))
         {
             OnPropertyChanged(nameof(LastUpdatedLabel));
+        }
+
+        if (name is nameof(LiveBuild))
+        {
+            OnPropertyChanged(nameof(LiveRightBuild));
+            OnPropertyChanged(nameof(LiveLeftBuild));
+        }
+        else if (name is nameof(RecordedBuild))
+        {
+            OnPropertyChanged(nameof(RecordedRightBuild));
+            OnPropertyChanged(nameof(RecordedLeftBuild));
         }
 
         if (affectsVisual)

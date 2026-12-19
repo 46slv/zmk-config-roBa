@@ -10,14 +10,16 @@ internal sealed class Win32HidDevice : IDisposable
     private readonly SafeFileHandle _handle;
     private readonly FileStream _stream;
     private readonly int _inputReportLength;
+    private readonly int _featureReportLength;
     private readonly CancellationTokenSource _shutdown = new();
     private Task? _readTask;
     private volatile bool _faulted;
 
-    private Win32HidDevice(SafeFileHandle handle, int inputReportLength)
+    private Win32HidDevice(SafeFileHandle handle, int inputReportLength, int featureReportLength)
     {
         _handle = handle;
         _inputReportLength = inputReportLength;
+        _featureReportLength = featureReportLength;
         _stream = new FileStream(handle, FileAccess.Read, inputReportLength, isAsync: true);
     }
 
@@ -86,11 +88,11 @@ internal sealed class Win32HidDevice : IDisposable
                     continue;
                 }
 
-                if (Matches(handle, vendorId, productId, usagePage, usageId, out var inputLength))
+                if (Matches(handle, vendorId, productId, usagePage, usageId, out var inputLength, out var featureLength))
                 {
                     try
                     {
-                        return new Win32HidDevice(handle, inputLength);
+                        return new Win32HidDevice(handle, inputLength, featureLength);
                     }
                     catch
                     {
@@ -153,9 +155,11 @@ internal sealed class Win32HidDevice : IDisposable
         ushort productId,
         ushort usagePage,
         ushort usageId,
-        out int inputReportLength)
+        out int inputReportLength,
+        out int featureReportLength)
     {
         inputReportLength = 0;
+        featureReportLength = 0;
         var attributes = new NativeMethods.HiddAttributes
         {
             Size = Marshal.SizeOf<NativeMethods.HiddAttributes>()
@@ -179,6 +183,7 @@ internal sealed class Win32HidDevice : IDisposable
             }
 
             inputReportLength = caps.InputReportByteLength;
+            featureReportLength = caps.FeatureReportByteLength;
             return true;
         }
         finally
@@ -198,6 +203,19 @@ internal sealed class Win32HidDevice : IDisposable
         }
 
         return true;
+    }
+
+    public bool TryGetFeatureReport(byte reportId, out byte[] report)
+    {
+        report = [];
+        if (_featureReportLength == 0 || !IsConnected)
+        {
+            return false;
+        }
+        report = new byte[_featureReportLength];
+        report[0] = reportId;
+        // An optional report does not exist on older firmware. Do not fault the v1 input path.
+        return NativeMethods.HidD_GetFeature(_handle, report, report.Length);
     }
 
     public void StartReading()
@@ -301,6 +319,11 @@ internal sealed class Win32HidDevice : IDisposable
 
         [DllImport("hid.dll")]
         internal static extern void HidD_GetHidGuid(out Guid hidGuid);
+
+        [DllImport("hid.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.U1)]
+        internal static extern bool HidD_GetFeature(SafeFileHandle handle,
+            [In, Out] byte[] report, int reportLength);
 
         [DllImport("hid.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.U1)]

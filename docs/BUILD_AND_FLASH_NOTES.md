@@ -297,6 +297,8 @@ just init config/zmk-config-roBa
 
 ## Flashing
 
+See [roBa build identification](ROBA_BUILD_IDENTITY.md) for matching right/left tagged builds and the separate Windows manual record. The record command does not flash or reset a device.
+
 Flash only after both normal firmware artifacts are present and named as
 expected.
 
