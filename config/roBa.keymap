@@ -699,7 +699,7 @@
             reset-ms = <320>;
             fast-streak = <1>;
             inertia-streak = <2>;
-            stop-ms = <70>;
+            stop-ms = <90>;
             coast-tick-ms = <28>;
             coast-start-multiplier = <6>;
             coast-ticks = <6>;

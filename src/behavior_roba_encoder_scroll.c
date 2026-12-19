@@ -253,6 +253,7 @@ static int behavior_roba_encoder_scroll_init(const struct device *dev) {
     if (config->acceleration.six_x_ms > config->acceleration.four_x_ms ||
         config->acceleration.four_x_ms > config->acceleration.two_x_ms ||
         config->acceleration.two_x_ms >= config->acceleration.reset_ms ||
+        config->stop_ms <= config->acceleration.six_x_ms ||
         config->acceleration.fast_streak == 0 || config->acceleration.inertia_streak == 0 ||
         config->base_delta <= 0 || config->coast_tick_ms == 0 ||
         config->coast_start_multiplier == 0 || config->coast_ticks == 0 ||
