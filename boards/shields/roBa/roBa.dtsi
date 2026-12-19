@@ -133,9 +133,16 @@
         tick = <8>;
         gain = <500>;
         blend = <500>;
-        start = <12>;
+        start = <20>;
         move = <20>;
         min-events = <4>;
+        /* Release-only arming: do not launch coast while the ball is still
+         * producing decelerating input (trackpad-like direct control). */
+        decel-samples = <0>;
+        /* Shorter single-curve coast tail: less release overshoot. */
+        decay-fast = <980>;
+        decay-slow = <980>;
+        decay-tail = <980>;
         friction = <14>;
         stop = <3>;
         axis-mode = <0>;
