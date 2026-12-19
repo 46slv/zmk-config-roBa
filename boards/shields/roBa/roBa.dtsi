@@ -133,16 +133,16 @@
         tick = <8>;
         gain = <500>;
         blend = <500>;
-        start = <20>;
+        start = <12>;
         move = <20>;
         min-events = <4>;
-        /* Release-only arming: do not launch coast while the ball is still
-         * producing decelerating input (trackpad-like direct control). */
-        decel-samples = <0>;
-        /* Shorter single-curve coast tail: less release overshoot. */
-        decay-fast = <980>;
-        decay-slow = <980>;
-        decay-tail = <980>;
+        /* Arm inertia reliably while the trackball is physically decelerating
+         * (decel-samples = 3). */
+        decel-samples = <3>;
+        /* Moderate coast decay (985): balanced between 990 and 980. */
+        decay-fast = <985>;
+        decay-slow = <985>;
+        decay-tail = <985>;
         friction = <14>;
         stop = <3>;
         axis-mode = <0>;
