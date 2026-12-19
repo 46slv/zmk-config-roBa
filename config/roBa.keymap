@@ -114,6 +114,19 @@
     compatible = "zmk,input-listener";
     input-processors = <&zip_mouse_gesture>;
 
+    /* Must precede auto-mouse-layer: layer 0 (DEFAULT) is always active and
+     * both overrides use process-next, so an earlier auto-mouse-layer would
+     * also apply its cursor scalers/acceleration to scroll-layer X/Y before
+     * the mapper (and a second time while MOUSE layer 7 is active). */
+    scroller {
+        layers = <11>;
+        input-processors =
+            <&zip_xy_to_scroll_mapper>,
+            <&roba_scroll>;
+
+        process-next;
+    };
+
     auto-mouse-layer {
         layers = <DEFAULT MOUSE>;
         input-processors =
@@ -121,15 +134,6 @@
             <&zip_y_scaler 80 100>,
             <&pointer_accel>,
             <&zip_temp_layer MOUSE 50000>;
-
-        process-next;
-    };
-
-    scroller {
-        layers = <11>;
-        input-processors =
-            <&zip_xy_to_scroll_mapper>,
-            <&roba_scroll>;
 
         process-next;
     };
