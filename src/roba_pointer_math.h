@@ -25,8 +25,15 @@
 /* ptr-scale-x / ptr-scale-y are expressed in hundredths (100 = 1.00x). */
 #define ROBA_POINTER_SCALE_UNIT 100
 #define ROBA_POINTER_MIN_DT_MS 6
+#define ROBA_POINTER_MAX_DT_MS 40
+#define ROBA_POINTER_NOMINAL_DT_MS 8
 #define ROBA_POINTER_IDLE_MS 100
 #define ROBA_POINTER_MAX_RAW 32767
+/* 2D vector speed EMA weights (permille): rise quickly toward a faster
+ * frame, decay slowly so a single poll-gap wobble cannot collapse the
+ * acceleration gain. */
+#define ROBA_POINTER_SPEED_EMA_RISE_NEW 650
+#define ROBA_POINTER_SPEED_EMA_FALL_NEW 450
 
 struct roba_pointer_config {
     int32_t scale_x;
@@ -88,6 +95,26 @@ static inline int32_t roba_pointer_vector_speed_cps(int32_t raw_x, int32_t raw_y
     int64_t speed = ((int64_t)mag * ROBA_POINTER_PERMILLE + dt_ms / 2) / dt_ms;
     if (speed > INT32_MAX) return INT32_MAX;
     return (int32_t)speed;
+}
+
+/* Smooth one 2D vector speed sample in counts/second.  Acceleration
+ * (inst >= prev) follows quickly with 650/350 weights; deceleration uses
+ * 450/550 so a single dt wobble does not brake the cursor. */
+static inline int32_t roba_pointer_speed_ema(int32_t prev_cps, int32_t inst_cps) {
+    int64_t new_w;
+    int64_t old_w;
+    if (inst_cps >= prev_cps) {
+        new_w = ROBA_POINTER_SPEED_EMA_RISE_NEW;
+        old_w = ROBA_POINTER_PERMILLE - ROBA_POINTER_SPEED_EMA_RISE_NEW;
+    } else {
+        new_w = ROBA_POINTER_SPEED_EMA_FALL_NEW;
+        old_w = ROBA_POINTER_PERMILLE - ROBA_POINTER_SPEED_EMA_FALL_NEW;
+    }
+    int64_t mixed =
+        ((int64_t)inst_cps * new_w + (int64_t)prev_cps * old_w) / ROBA_POINTER_PERMILLE;
+    if (mixed > INT32_MAX) return INT32_MAX;
+    if (mixed < 0) return 0;
+    return (int32_t)mixed;
 }
 
 /* Acceleration curve: min_factor below speed_threshold, max_factor at or

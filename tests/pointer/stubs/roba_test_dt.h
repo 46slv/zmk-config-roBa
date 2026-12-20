@@ -13,10 +13,10 @@
 #define IS_ENABLED(option) (option)
 
 #ifndef P_scale_x
-#define P_scale_x 100
+#define P_scale_x 140
 #endif
 #ifndef P_scale_y
-#define P_scale_y 100
+#define P_scale_y 140
 #endif
 #ifndef P_rotation_deg
 #define P_rotation_deg 0
@@ -25,16 +25,16 @@
 #define P_min_factor 1000
 #endif
 #ifndef P_max_factor
-#define P_max_factor 3500
+#define P_max_factor 6100
 #endif
 #ifndef P_speed_threshold
-#define P_speed_threshold 350
+#define P_speed_threshold 180
 #endif
 #ifndef P_speed_max
-#define P_speed_max 2800
+#define P_speed_max 950
 #endif
 #ifndef P_accel_exp
-#define P_accel_exp 2
+#define P_accel_exp 1
 #endif
 #ifndef P_smooth
 #define P_smooth 0

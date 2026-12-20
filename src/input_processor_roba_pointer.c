@@ -7,8 +7,12 @@
  *   - an optional integer-degree rotation mixes axes (X-only input can
  *     correctly produce Y output),
  *   - per-axis fractional remainders preserve smoothness at low speed,
- *   - dt is clamped to [6, 100] ms and idle/first events start at
- *     min-factor (no dt=1ms acceleration spikes),
+ *   - per-axis sign reversal only clears that axis's remainder/EMA and
+ *     never forces the shared acceleration gain back to min-factor,
+ *   - speed is EMA-smoothed from the current report's predicted vector
+ *     (first report uses the nominal 8ms period) and committed from the
+ *     exact 2D pair so there is no two-frame lag or abrupt jump,
+ *   - dt is clamped to [6, 40] ms for speed evaluation,
  *   - outputs are saturated to the int16 HID boundary before leaving,
  *     eliminating the strong-flick overflow reversal.
  *
@@ -75,7 +79,8 @@ struct roba_pointer_data {
     int64_t last_pair_time_ms;
     int64_t last_event_time_ms;
     int32_t gain_current;
-    bool force_min_next;
+    int32_t speed_ema_cps;
+    bool speed_ema_valid;
 
     /* Fractional remainders in milli-counts (1/1000 output count). */
     int64_t rem_x_milli;
@@ -102,7 +107,8 @@ static void roba_pointer_reset_state(struct roba_pointer_data *data) {
     data->last_pair_time_ms = 0;
     data->last_event_time_ms = 0;
     data->gain_current = data->active_cfg.min_factor;
-    data->force_min_next = false;
+    data->speed_ema_cps = 0;
+    data->speed_ema_valid = false;
     data->rem_x_milli = 0;
     data->rem_y_milli = 0;
     data->ema_x_milli = 0;
@@ -111,11 +117,18 @@ static void roba_pointer_reset_state(struct roba_pointer_data *data) {
     data->ema_y_valid = false;
 }
 
-static void roba_pointer_begin_report(struct roba_pointer_data *data, int64_t now) {
+static int32_t roba_pointer_clamp_dt_ms(int64_t dt) {
+    if (dt < ROBA_POINTER_MIN_DT_MS) return ROBA_POINTER_MIN_DT_MS;
+    if (dt > ROBA_POINTER_MAX_DT_MS) return ROBA_POINTER_MAX_DT_MS;
+    return (int32_t)dt;
+}
+
+static void roba_pointer_begin_report(struct roba_pointer_data *data,
+                                      int32_t first_raw_x, int32_t first_raw_y,
+                                      int64_t now) {
     const struct roba_pointer_config *cfg = &data->active_cfg;
-    bool idle = !data->timing_valid || !data->have_prev_pair ||
+    bool idle = !data->timing_valid ||
                 (now - data->last_event_time_ms) > ROBA_POINTER_IDLE_MS;
-    bool reset_gain = idle || data->force_min_next;
 
     if (idle) {
         data->last_raw_x = 0;
@@ -127,27 +140,39 @@ static void roba_pointer_begin_report(struct roba_pointer_data *data, int64_t no
         data->ema_y_milli = 0;
         data->ema_x_valid = false;
         data->ema_y_valid = false;
-    } else if (data->force_min_next) {
-        data->rem_x_milli = 0;
-        data->rem_y_milli = 0;
-        data->ema_x_milli = 0;
-        data->ema_y_milli = 0;
-        data->ema_x_valid = false;
-        data->ema_y_valid = false;
+        data->speed_ema_cps = 0;
+        data->speed_ema_valid = false;
     }
 
-    if (reset_gain) {
-        data->gain_current = cfg->min_factor;
+    /* Predict this report's vector before the full 2D pair is known: an
+     * X-first report pairs the new X with the previous Y; a Y-only start
+     * has no X component.  The first report uses the nominal 125Hz period
+     * so it accelerates immediately without a dt=1ms spike. */
+    bool y_only = (first_raw_x == 0 && first_raw_y != 0);
+    int32_t pred_x = y_only ? 0 : first_raw_x;
+    int32_t pred_y = y_only ? first_raw_y : data->last_raw_y;
+    bool pred_zero = (pred_x == 0 && pred_y == 0);
+
+    int32_t eff_speed;
+    if (idle || !data->have_prev_pair || !data->speed_ema_valid) {
+        int32_t inst_speed =
+            pred_zero ? 0
+                      : roba_pointer_vector_speed_cps(pred_x, pred_y,
+                                                      ROBA_POINTER_NOMINAL_DT_MS);
+        data->speed_ema_cps = inst_speed;
+        data->speed_ema_valid = true;
+        eff_speed = inst_speed;
     } else {
-        int64_t dt = now - data->last_pair_time_ms;
-        int32_t dt32 = (dt > INT32_MAX) ? INT32_MAX : (int32_t)dt;
-        int32_t speed = roba_pointer_vector_speed_cps(data->last_raw_x, data->last_raw_y, dt32);
-        data->gain_current = roba_pointer_accel_factor(
-            speed, cfg->min_factor, cfg->max_factor, cfg->speed_threshold, cfg->speed_max,
-            cfg->accel_exp);
+        int32_t dt_ms = roba_pointer_clamp_dt_ms(now - data->last_pair_time_ms);
+        int32_t inst_speed =
+            pred_zero ? data->speed_ema_cps
+                      : roba_pointer_vector_speed_cps(pred_x, pred_y, dt_ms);
+        eff_speed = roba_pointer_speed_ema(data->speed_ema_cps, inst_speed);
     }
 
-    data->force_min_next = false;
+    data->gain_current = roba_pointer_accel_factor(
+        eff_speed, cfg->min_factor, cfg->max_factor, cfg->speed_threshold,
+        cfg->speed_max, cfg->accel_exp);
     data->last_event_time_ms = now;
     data->timing_valid = true;
     data->report_open = true;
@@ -155,15 +180,38 @@ static void roba_pointer_begin_report(struct roba_pointer_data *data, int64_t no
 
 static void roba_pointer_finish_report(struct roba_pointer_data *data, int32_t raw_x,
                                        int32_t raw_y, int64_t now) {
-    bool reversal = false;
     if (data->have_prev_pair) {
         if (data->last_raw_x != 0 && raw_x != 0 &&
             ((data->last_raw_x > 0) != (raw_x > 0))) {
-            reversal = true;
+            /* Clear only the reversing axis; the other axis keeps its
+             * fractional remainder, EMA and the shared acceleration gain. */
+            data->rem_x_milli = 0;
+            data->ema_x_milli = 0;
+            data->ema_x_valid = false;
         }
         if (data->last_raw_y != 0 && raw_y != 0 &&
             ((data->last_raw_y > 0) != (raw_y > 0))) {
-            reversal = true;
+            data->rem_y_milli = 0;
+            data->ema_y_milli = 0;
+            data->ema_y_valid = false;
+        }
+    }
+
+    /* Commit the speed EMA from the exact completed 2D pair so the next
+     * report's first axis starts from the true vector speed.  A zero report
+     * never crushes the EMA to zero. */
+    if (raw_x != 0 || raw_y != 0) {
+        bool first_report = !data->have_prev_pair;
+        int32_t dt_ms =
+            first_report
+                ? ROBA_POINTER_NOMINAL_DT_MS
+                : roba_pointer_clamp_dt_ms(now - data->last_pair_time_ms);
+        int32_t true_speed = roba_pointer_vector_speed_cps(raw_x, raw_y, dt_ms);
+        if (first_report || !data->speed_ema_valid) {
+            data->speed_ema_cps = true_speed;
+            data->speed_ema_valid = true;
+        } else {
+            data->speed_ema_cps = roba_pointer_speed_ema(data->speed_ema_cps, true_speed);
         }
     }
 
@@ -173,19 +221,6 @@ static void roba_pointer_finish_report(struct roba_pointer_data *data, int32_t r
     data->last_pair_time_ms = now;
     data->last_event_time_ms = now;
     data->report_open = false;
-
-    if (reversal) {
-        /* Reset fractional remainders and force the following report to
-         * min-factor.  This report itself completed with one shared gain
-         * on both axes, so angle is preserved across the reversal. */
-        data->force_min_next = true;
-        data->rem_x_milli = 0;
-        data->rem_y_milli = 0;
-        data->ema_x_milli = 0;
-        data->ema_y_milli = 0;
-        data->ema_x_valid = false;
-        data->ema_y_valid = false;
-    }
 }
 
 static int32_t roba_pointer_emit_axis(struct roba_pointer_data *data, bool is_x,
@@ -253,7 +288,7 @@ static int roba_pointer_handle_event(const struct device *dev, struct input_even
     if (event->code == INPUT_REL_X) {
         int32_t raw_x = roba_pointer_clamp_raw(event->value);
         if (!data->report_open) {
-            roba_pointer_begin_report(data, now);
+            roba_pointer_begin_report(data, raw_x, 0, now);
         }
         data->cur_raw_x = raw_x;
         data->last_event_time_ms = now;
@@ -265,7 +300,7 @@ static int roba_pointer_handle_event(const struct device *dev, struct input_even
     } else {
         int32_t raw_y = roba_pointer_clamp_raw(event->value);
         if (!data->report_open) {
-            roba_pointer_begin_report(data, now);
+            roba_pointer_begin_report(data, 0, raw_y, now);
             data->cur_raw_x = 0;
         }
         data->cur_raw_y = raw_y;

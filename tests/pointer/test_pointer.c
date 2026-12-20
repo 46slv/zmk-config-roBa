@@ -260,60 +260,103 @@ static void test_math(void) {
     CHECK_EQ("smooth half", (long long)roba_pointer_smooth_milli(40, 0, 500), 20);
     CHECK_EQ("clamp i16 positive", roba_pointer_clamp_i16(100000), INT16_MAX);
     CHECK_EQ("clamp i16 negative", roba_pointer_clamp_i16(-100000), INT16_MIN);
+
+    /* Vector speed EMA: fast rise 650/350, slow fall 450/550. */
+    CHECK_EQ("speed ema equal", roba_pointer_speed_ema(1000, 1000), 1000);
+    CHECK_EQ("speed ema rising", roba_pointer_speed_ema(1000, 2000), 1650);
+    CHECK_EQ("speed ema falling", roba_pointer_speed_ema(2000, 1000), 1550);
+    CHECK_EQ("speed ema clamps negative", roba_pointer_speed_ema(0, 0), 0);
 }
 
 /* ------------------------------------------------------------------ */
 /* Processor behaviour tests                                           */
 /* ------------------------------------------------------------------ */
 
-static void test_first_report_min_factor(void) {
+static void test_first_report_immediate(void) {
     harness_reset();
-    /* Defaults: min=1000, max=3500, thr=350, max_speed=2800, scale 100. */
+    /* New DT defaults: scale 140, min=1000, max=6100, threshold=180,
+     * speed_max=950, exp=1.  First report already uses this frame's
+     * 2D speed at the nominal 8ms period (no two-frame lag). */
     test_now += 8;
     send_pair(50, 50);
-    CHECK_EQ("first x at min factor", last_x(), 50);
-    CHECK_EQ("first y at min factor", last_y(), 50);
-    CHECK_EQ("first report gain", roba_pointer_data_0.gain_current, 1000);
-    /* Second report accelerates from the first pair. */
+    CHECK_EQ("first report x at max factor", last_x(), 427);
+    CHECK_EQ("first report y at max factor", last_y(), 427);
+    CHECK_EQ("first report gain", roba_pointer_data_0.gain_current, 6100);
+    CHECK_EQ("first report speed ema", roba_pointer_data_0.speed_ema_cps, 8750);
     test_now += 8;
     send_pair(50, 50);
-    CHECK_EQ("second report gain max", roba_pointer_data_0.gain_current, 3500);
-    CHECK_EQ("second x at max factor", last_x(), 175);
-    CHECK_EQ("second y at max factor", last_y(), 175);
+    CHECK_EQ("second report gain max", roba_pointer_data_0.gain_current, 6100);
+    CHECK_EQ("second report x", last_x(), 427);
+    CHECK_EQ("second report y", last_y(), 427);
+
+    /* Small motion below speed-threshold stays at min-factor. */
+    harness_reset();
+    test_now += 8;
+    send_pair(1, 0);
+    CHECK_EQ("slow first report gain", roba_pointer_data_0.gain_current, 1000);
+    CHECK_EQ("slow first report x", last_x(), 1);
 }
 
 static void test_dt_clamp_and_idle(void) {
+    /* dt lower clamp: a 1ms burst is evaluated as 6ms. */
     harness_reset();
+    set_config(100, 100, 0, 1000, 8000, 180, 10000, 1, 0);
     test_now += 8;
-    send_pair(8, 8);
-    CHECK_EQ("dt clamp setup", last_x(), 8);
-    /* A 1 ms burst must be evaluated with the 6 ms floor, not explode. */
+    send_pair(8, 0);
+    CHECK_EQ("dt clamp setup ema", roba_pointer_data_0.speed_ema_cps, 1000);
     test_now += 1;
-    send_pair(8, 8);
-    int32_t clamped_speed = roba_pointer_vector_speed_cps(8, 8, 6);
-    int32_t expected_factor = roba_pointer_accel_factor(clamped_speed, 1000, 3500, 350, 2800, 2);
-    CHECK_EQ("dt clamp speed", roba_pointer_vector_speed_cps(8, 8, 1), clamped_speed);
-    CHECK_EQ("dt clamp gain", roba_pointer_data_0.gain_current, expected_factor);
-    CHECK(expected_factor < 3500);
-    int64_t expected_milli =
-        roba_pointer_axis_milli((int64_t)ROBA_POINTER_Q15 * 8, 100, expected_factor);
-    CHECK_EQ("dt clamp output", last_x(), expected_milli / 1000);
+    send_pair(8, 0);
+    int32_t low_eff =
+        roba_pointer_speed_ema(1000, roba_pointer_vector_speed_cps(8, 0, 6));
+    int32_t low_gain =
+        roba_pointer_accel_factor(low_eff, 1000, 8000, 180, 10000, 1);
+    CHECK_EQ("dt low clamp gain", roba_pointer_data_0.gain_current, low_gain);
+    CHECK(roba_pointer_clamp_dt_ms(1) == 6);
 
-    /* Idle > 100 ms starts again at min-factor and clears speed state. */
+    /* dt upper clamp: a 80ms gap (below idle 100ms) is evaluated as 40ms. */
     harness_reset();
-    for (int i = 0; i < 5; i++) {
+    set_config(100, 100, 0, 1000, 8000, 180, 10000, 1, 0);
+    test_now += 8;
+    send_pair(8, 0);
+    test_now += 80;
+    send_pair(8, 0);
+    int32_t high_eff =
+        roba_pointer_speed_ema(1000, roba_pointer_vector_speed_cps(8, 0, 40));
+    int32_t high_gain =
+        roba_pointer_accel_factor(high_eff, 1000, 8000, 180, 10000, 1);
+    CHECK_EQ("dt high clamp gain", roba_pointer_data_0.gain_current, high_gain);
+    CHECK_EQ("dt high clamp ema", roba_pointer_data_0.speed_ema_cps, high_eff);
+    CHECK(roba_pointer_clamp_dt_ms(80) == 40);
+    int32_t unclamped_eff =
+        roba_pointer_speed_ema(1000, roba_pointer_vector_speed_cps(8, 0, 80));
+    int32_t unclamped_gain =
+        roba_pointer_accel_factor(unclamped_eff, 1000, 8000, 180, 10000, 1);
+    CHECK(high_gain != unclamped_gain);
+
+    /* Idle > 100 ms clears speed EMA, remainders and prev pair; the next
+     * report restarts from its own current speed instead of carrying the
+     * previous high-speed EMA. */
+    harness_reset();
+    for (int i = 0; i < 6; i++) {
         test_now += 8;
         send_pair(50, 50);
     }
-    CHECK_EQ("pre-idle steady", last_x(), 175);
+    CHECK_EQ("pre-idle steady", last_x(), 427);
+    CHECK_EQ("pre-idle ema high", roba_pointer_data_0.speed_ema_cps, 8750);
     test_now += 150;
-    send_pair(50, 50);
-    CHECK_EQ("idle recovery x", last_x(), 50);
-    CHECK_EQ("idle recovery y", last_y(), 50);
+    send_pair(1, 0);
+    CHECK_EQ("idle clears speed ema", roba_pointer_data_0.speed_ema_cps, 125);
+    CHECK_EQ("idle clears pair", roba_pointer_data_0.have_prev_pair, 1);
+    CHECK_EQ("idle recovery x", last_x(), 1);
+    CHECK_EQ("idle recovery y", last_y(), 0);
     CHECK_EQ("idle recovery gain", roba_pointer_data_0.gain_current, 1000);
+    CHECK_EQ("idle remainder", roba_pointer_data_0.rem_x_milli, 400);
+    /* A fresh start after idle accelerates immediately from 8ms nominal. */
+    harness_reset();
     test_now += 8;
-    send_pair(50, 50);
-    CHECK_EQ("post-idle accelerates", last_x(), 175);
+    send_pair(8, 0);
+    CHECK_EQ("first report from idle accelerated", last_x(), 68);
+    CHECK_EQ("first report from idle gain", roba_pointer_data_0.gain_current, 6100);
 }
 
 static void test_remainder_retention(void) {
@@ -351,13 +394,13 @@ static void test_angle_preservation(void) {
     /* Stronger acceleration: both axes still share one gain. */
     CHECK(roba_pointer_data_0.gain_current > 1000);
 
-    /* 45 degrees with saturation: exact equal output. */
+    /* 45 degrees stays exact: both axes share the same gain/remainder. */
     harness_reset();
     for (int i = 0; i < 4; i++) {
         test_now += 8;
         send_pair(40, 40);
     }
-    CHECK(last_x() >= 139 && last_x() <= 141);
+    CHECK(last_x() > 40 && last_x() <= INT16_MAX);
     CHECK(last_x() == last_y());
     CHECK(angle_within_1deg(last_x(), last_y(), 40, 40));
 
@@ -507,41 +550,144 @@ static void test_flick_saturation(void) {
 }
 
 static void test_reversal_reset(void) {
+    /* Reversing both axes keeps the shared gain on the reversal report and
+     * on the next report (no forced min-factor brake); only remainders are
+     * cleared. */
     harness_reset();
     for (int i = 0; i < 4; i++) {
         test_now += 8;
         send_pair(50, 50);
     }
-    CHECK_EQ("pre-reversal", last_x(), 175);
+    CHECK_EQ("pre-reversal", last_x(), 427);
     test_now += 8;
     send_pair(-50, -50);
-    /* Reversal report keeps one common gain on both axes (no angle jump),
-     * then resets remainders and forces the next report to min-factor. */
-    CHECK_EQ("reversal report x", last_x(), -175);
-    CHECK_EQ("reversal report y", last_y(), -175);
-    CHECK_EQ("reversal force_min_next", roba_pointer_data_0.force_min_next, 1);
+    CHECK_EQ("reversal report x", last_x(), -427);
+    CHECK_EQ("reversal report y", last_y(), -427);
+    CHECK_EQ("reversal keeps gain", roba_pointer_data_0.gain_current, 6100);
     CHECK_EQ("reversal rem_x", roba_pointer_data_0.rem_x_milli, 0);
     CHECK_EQ("reversal rem_y", roba_pointer_data_0.rem_y_milli, 0);
     test_now += 8;
     send_pair(-50, -50);
-    CHECK_EQ("post-reversal min x", last_x(), -50);
-    CHECK_EQ("post-reversal min y", last_y(), -50);
-    CHECK_EQ("post-reversal gain", roba_pointer_data_0.gain_current, 1000);
+    CHECK_EQ("post-reversal x", last_x(), -427);
+    CHECK_EQ("post-reversal y", last_y(), -427);
+    CHECK_EQ("post-reversal gain stays high", roba_pointer_data_0.gain_current, 6100);
 
-    /* Per-axis reversal stays symmetric (no per-axis factor reset). */
+    /* A one-axis reversal clears only the reversing axis's remainder. */
+    harness_reset();
+    set_config(70, 70, 0, 1000, 1000, 350, 2800, 2, 0);
+    test_now += 8;
+    send_pair(2, 2);
+    CHECK_EQ("axis-rev setup x", last_x(), 1);
+    CHECK_EQ("axis-rev setup y", last_y(), 1);
+    CHECK_EQ("axis-rev setup rem_x", roba_pointer_data_0.rem_x_milli, 400);
+    CHECK_EQ("axis-rev setup rem_y", roba_pointer_data_0.rem_y_milli, 400);
+    test_now += 8;
+    send_pair(-2, 2);
+    CHECK_EQ("axis-rev report x", last_x(), -1);
+    CHECK_EQ("axis-rev report y", last_y(), 1);
+    CHECK_EQ("axis-rev clears x remainder", roba_pointer_data_0.rem_x_milli, 0);
+    CHECK_EQ("axis-rev keeps y remainder", roba_pointer_data_0.rem_y_milli, 800);
+}
+
+static void test_secondary_axis_wobble(void) {
+    /* Reproduces the captured bug: fast horizontal motion (-15) while Y
+     * flips -1 -> +1 must never force the next frame's X gain to
+     * min-factor (<85% drop).  New DT defaults are used. */
+    harness_reset();
+    test_now += 8;
+    send_pair(-15, -1);
+    int32_t x1 = last_x();
+    CHECK(x1 < 0);
+    test_now += 8;
+    send_pair(-15, 1);
+    int32_t x2 = last_x();
+    CHECK(x2 < 0);
+    test_now += 8;
+    send_pair(-15, 1);
+    int32_t x3 = last_x();
+    CHECK(x3 < 0);
+    int32_t ax1 = x1 < 0 ? -x1 : x1;
+    int32_t ax2 = x2 < 0 ? -x2 : x2;
+    int32_t ax3 = x3 < 0 ? -x3 : x3;
+    CHECK(ax2 * 100 >= ax1 * 85);
+    CHECK(ax3 * 100 >= ax2 * 85);
+    CHECK(roba_pointer_data_0.gain_current > 1000);
+    CHECK_EQ("wobble keeps shared gain max", roba_pointer_data_0.gain_current, 6100);
+
+    /* The transient Y axis itself must not gain a plug-in remainder from
+     * the reversal frame, while X remainder is untouched. */
+    harness_reset();
+    set_config(70, 70, 0, 1000, 1000, 350, 2800, 2, 0);
+    test_now += 8;
+    send_pair(2, 1);
+    test_now += 8;
+    send_pair(2, -1);
+    CHECK_EQ("wobble keeps x remainder", roba_pointer_data_0.rem_x_milli, 800);
+    CHECK_EQ("wobble clears y remainder", roba_pointer_data_0.rem_y_milli, 0);
+}
+
+static void test_dt_wobble(void) {
+    /* 8ms steady motion with one single 16ms dt wobble: the output must
+     * not collapse to half, and it must recover smoothly on the next 8ms
+     * report (no lag, no jump). */
+    harness_reset();
+    int32_t prev = 0;
+    for (int i = 0; i < 4; i++) {
+        test_now += 8;
+        send_pair(8, 0);
+        prev = last_x();
+    }
+    CHECK(prev > 0);
+    CHECK_EQ("dt wobble pre ema", roba_pointer_data_0.speed_ema_cps, 1000);
+    test_now += 16;
+    send_pair(8, 0);
+    int32_t wobble = last_x();
+    CHECK(wobble * 100 >= prev * 65);
+    CHECK(roba_pointer_data_0.gain_current > 4000);
+    test_now += 8;
+    send_pair(8, 0);
+    int32_t recover = last_x();
+    CHECK(recover >= wobble);
+    CHECK(recover * 100 >= prev * 90);
+}
+
+static void test_motion_start_tracking(void) {
+    /* From rest, continuous raw=8 motion: the first frame is already
+     * boosted (>1.0x raw), and no frame-to-frame jump exceeds 4x within
+     * 8ms spacing (old lag caused 4..11.7x jumps). */
+    harness_reset();
+    int32_t out[6];
+    for (int i = 0; i < 6; i++) {
+        test_now += 8;
+        send_pair(8, 0);
+        out[i] = last_x();
+    }
+    CHECK(out[0] > 8);                 /* > 1.0x raw counts */
+    CHECK(out[0] > 8 * 140 / 100);     /* also > scale*raw (min-factor) */
+    CHECK_EQ("startup gain already boosted", roba_pointer_data_0.gain_current, 6100);
+    for (int i = 1; i < 6; i++) {
+        CHECK(out[i] > 0);
+        CHECK(out[i] <= out[i - 1] * 4);
+        CHECK(out[i] * 4 >= out[i - 1]);
+    }
+}
+
+static void test_zero_event_keeps_speed(void) {
+    /* A zero report must not crush the smoothed speed EMA to zero. */
     harness_reset();
     for (int i = 0; i < 4; i++) {
         test_now += 8;
-        send_pair(50, 50);
+        send_pair(8, 0);
     }
+    CHECK(roba_pointer_data_0.speed_ema_cps > 0);
+    int32_t ema_before = roba_pointer_data_0.speed_ema_cps;
+    int32_t gain_before = roba_pointer_data_0.gain_current;
     test_now += 8;
-    send_pair(-50, 50);
-    CHECK_EQ("per-axis reversal x", last_x(), -175);
-    CHECK_EQ("per-axis reversal y", last_y(), 175);
-    test_now += 8;
-    send_pair(-50, 50);
-    CHECK_EQ("per-axis post-reversal x", last_x(), -50);
-    CHECK_EQ("per-axis post-reversal y", last_y(), 50);
+    send_pair(0, 0);
+    CHECK_EQ("zero report keeps speed ema", roba_pointer_data_0.speed_ema_cps, ema_before);
+    CHECK_EQ("zero report keeps gain", roba_pointer_data_0.gain_current, gain_before);
+    CHECK_EQ("zero report output x", last_x(), 0);
+    CHECK_EQ("zero report output y", last_y(), 0);
 }
 
 static void test_smoothing(void) {
@@ -714,14 +860,14 @@ struct runtime_meta {
 };
 
 static const struct runtime_meta expected_meta[ROBA_POINTER_FIELD_COUNT] = {
-    {10, 400, 100},   /* 27 scale-x */
-    {10, 400, 100},   /* 28 scale-y */
+    {10, 400, 140},   /* 27 scale-x */
+    {10, 400, 140},   /* 28 scale-y */
     {-180, 180, 0},   /* 29 rotation-deg */
     {200, 2000, 1000},/* 30 min-factor */
-    {1000, 8000, 3500},/* 31 max-factor */
-    {50, 3000, 350},  /* 32 speed-threshold */
-    {200, 10000, 2800},/* 33 speed-max */
-    {1, 3, 2},        /* 34 accel-exp */
+    {1000, 8000, 6100},/* 31 max-factor */
+    {50, 3000, 180},  /* 32 speed-threshold */
+    {200, 10000, 950},/* 33 speed-max */
+    {1, 3, 1},        /* 34 accel-exp */
     {0, 900, 0},      /* 35 smooth */
 };
 
@@ -760,8 +906,8 @@ static void test_runtime_api(void) {
     CHECK_EQ("set one rc", roba_pointer_runtime_set_fields(one, 1), 0);
     CHECK_EQ("get updated", roba_pointer_runtime_get_field(27, &info), 0);
     CHECK_EQ("updated current", info.current, 250);
-    CHECK_EQ("updated default", info.default_val, 100);
-    CHECK_EQ("updated saved", info.saved_val, 100);
+    CHECK_EQ("updated default", info.default_val, 140);
+    CHECK_EQ("updated saved", info.saved_val, 140);
     CHECK_EQ("status dirty after set", roba_pointer_runtime_get_status(&st), 0);
     CHECK_EQ("dirty true", st.dirty, 1);
 
@@ -985,7 +1131,7 @@ static void test_runtime_save_revert_reset(void) {
     CHECK_EQ("reset rotation default",
              (roba_pointer_runtime_get_field(29, &info), info.current), 0);
     CHECK_EQ("reset max default",
-             (roba_pointer_runtime_get_field(31, &info), info.current), 3500);
+             (roba_pointer_runtime_get_field(31, &info), info.current), 6100);
 
     /* Reset failure leaves state untouched. */
     struct roba_pointer_field_kv set3[] = {{ROBA_POINTER_FIELD_ROTATION_DEG, 45}};
@@ -1064,7 +1210,7 @@ static void test_runtime_io_lock(void) {
     CHECK_EQ("io reset io lock held", mock_io.save_hook_io_lock_held, 1);
     CHECK_EQ("io reset get_status ok", mock_io.get_status_rc, 0);
     CHECK_EQ("io reset defaults",
-             (roba_pointer_runtime_get_field(27, &info), info.current), 100);
+             (roba_pointer_runtime_get_field(27, &info), info.current), 140);
 }
 #else /* !CONFIG_SETTINGS */
 static void test_runtime_unsupported(void) {
@@ -1088,7 +1234,7 @@ static void test_runtime_unsupported(void) {
 
 int main(void) {
     test_math();
-    test_first_report_min_factor();
+    test_first_report_immediate();
     test_dt_clamp_and_idle();
     test_remainder_retention();
     test_angle_preservation();
@@ -1096,6 +1242,10 @@ int main(void) {
     test_single_axis();
     test_flick_saturation();
     test_reversal_reset();
+    test_secondary_axis_wobble();
+    test_dt_wobble();
+    test_motion_start_tracking();
+    test_zero_event_keeps_speed();
     test_smoothing();
     test_integration_chain();
     test_runtime_api();

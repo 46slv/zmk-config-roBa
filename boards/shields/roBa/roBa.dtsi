@@ -166,14 +166,17 @@
         compatible = "zmk,input-processor-roba-pointer";
         #input-processor-cells = <0>;
 
-        scale-x = <100>;
-        scale-y = <100>;
+        /* Owner-confirmed trackpad-feel pointer preset (2026-12-20):
+         * immediate vector speed tracking with EMA smoothing, no
+         * per-axis reversal braking. */
+        scale-x = <140>;
+        scale-y = <140>;
         rotation-deg = <0>;
         min-factor = <1000>;
-        max-factor = <3500>;
-        speed-threshold = <350>;
-        speed-max = <2800>;
-        accel-exp = <2>;
+        max-factor = <6100>;
+        speed-threshold = <180>;
+        speed-max = <950>;
+        accel-exp = <1>;
         smooth = <0>;
     };
 };
