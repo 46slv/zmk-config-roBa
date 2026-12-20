@@ -14,3 +14,5 @@ firmware/
 # Native host-test binary
 tests/encoder_scroll/test_encoder_scroll
 tests/encoder_scroll/test_encoder_scroll.exe
+tests/tune_protocol/test_tune_protocol
+tests/tune_protocol/test_tune_protocol.exe

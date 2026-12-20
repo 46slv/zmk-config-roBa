@@ -29,6 +29,17 @@ config ROBA_STATUS_USB
       packet over USB. It remains separate from keyboard/mouse HID and the ZMK
       Studio CDC transport.
 
+config ROBA_TUNE_HID
+    bool "roBa USB Raw HID runtime scroll tuning transport"
+    default y if SHIELD_ROBA_R
+    depends on ZMK_USB && ZMK_SPLIT_ROLE_CENTRAL && ROBA_SCROLL_RUNTIME
+    help
+      Adds a dedicated vendor-defined USB Raw HID interface (usage page
+      0xFF60, usage 0x61, 32-byte Input/Output reports) that exposes the
+      roba_scroll runtime configuration API for live tuning. It is separate
+      from keyboard/mouse HID_0 and the read-only status HID_1, and never
+      performs bootloader operations.
+
 # dt_chosen_enabled takes the literal /chosen property name, which contains a
 # comma. Pass it through a preprocessor variable first, as ZMK Studio does.
 DT_CHOSEN_ROBA_BOOTLOADER_1200_UART := zmk,bootloader-1200-uart

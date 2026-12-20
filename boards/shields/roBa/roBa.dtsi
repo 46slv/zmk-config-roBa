@@ -139,11 +139,12 @@
         /* Arm inertia reliably while the trackball is physically decelerating
          * (decel-samples = 3). */
         decel-samples = <3>;
-        /* Moderate coast decay (985): balanced between 990 and 980. */
-        decay-fast = <985>;
-        decay-slow = <985>;
-        decay-tail = <985>;
-        friction = <14>;
+        /* Magic Trackpad measured-fit plan B: slow decay (988) with stronger
+         * friction (260) to suppress jumpy coasting. */
+        decay-fast = <988>;
+        decay-slow = <988>;
+        decay-tail = <988>;
+        friction = <260>;
         stop = <3>;
         axis-mode = <0>;
         snap-x-ratio = <5 8>;
