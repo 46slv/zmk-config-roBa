@@ -1,0 +1,55 @@
+description: |
+  Vector pointer processor for roBa trackball input. Processes relative X/Y
+  pairs as a 2D vector so a single shared acceleration gain is applied to
+  both axes, optionally rotates the vector by an integer angle, keeps
+  per-axis fractional remainders, and never produces int16 overflow. X/Y
+  values are mutated in place so downstream input processors (mouse gesture,
+  temporary auto-mouse layer) still receive both axes.
+
+compatible: "zmk,input-processor-roba-pointer"
+
+properties:
+  "#input-processor-cells":
+    type: int
+    required: true
+    const: 0
+
+  scale-x:
+    type: int
+    default: 100
+    description: "Horizontal output scale in hundredths (100 = 1.00x, 10..400)."
+  scale-y:
+    type: int
+    default: 100
+    description: "Vertical output scale in hundredths (100 = 1.00x, 10..400)."
+  rotation-deg:
+    type: int
+    default: 0
+    description: "Vector rotation in integer degrees (-180..180). Positive rotates X toward +Y in screen coordinates (y down)."
+  min-factor:
+    type: int
+    default: 1000
+    description: "Minimum acceleration factor in permille (1000 = 1.00x)."
+  max-factor:
+    type: int
+    default: 3500
+    description: "Maximum acceleration factor in permille (3500 = 3.50x)."
+  speed-threshold:
+    type: int
+    default: 350
+    description: "2D vector speed in counts/second below which min-factor is used."
+  speed-max:
+    type: int
+    default: 2800
+    description: "2D vector speed in counts/second at which max-factor is reached."
+  accel-exp:
+    type: int
+    default: 2
+    description: "Acceleration curve exponent (1 = linear, 2 = smooth quadratic, 3 = cubic)."
+  smooth:
+    type: int
+    default: 0
+    description: "Output EMA smoothing weight in permille (0 disables smoothing, 0..900)."
+  track-remainders:
+    type: boolean
+    description: "Unused; the processor owns its own fractional remainders."

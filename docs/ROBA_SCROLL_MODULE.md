@@ -10,7 +10,8 @@ in one input processor. It replaces the previous serial combination of
 
 The reusable implementation is maintained at
 <https://github.com/46slv/zmk-input-processor-roba-scroll>. This config pins
-commit `1e4489cd85f5ea806d7348ac4513039c1251ab36` in `config/west.yml`.
+commit `f09661cda6a197553005802df1ef74a006507bf9` in `config/west.yml`
+(ABI v1 runtime configuration API with 26 fields and NVS persistence).
 
 ## Processing Contract
 
@@ -72,10 +73,18 @@ roba_scroll: roba_scroll {
     start = <12>;
     move = <20>;
     min-events = <4>;
-    friction = <14>;
+    decel-samples = <3>;
+    decay-fast = <988>;
+    decay-slow = <988>;
+    decay-tail = <988>;
+    friction = <260>;
     stop = <3>;
 };
 ```
+
+These are the Magic Trackpad measured-fit plan B defaults: slow decay
+(`988`) with stronger friction (`260`) and `decel-samples = 3`. They can be
+overridden in RAM at runtime over USB Raw HID without rebuilding firmware.
 
 `scale` and `scale-div` control both active and coast output. Do not add a
 downstream scroll scaler.
@@ -133,6 +142,45 @@ and coast together.
 
 Set `axis-mode = <1>` for explicit free two-axis input. It bypasses snap while
 keeping active scaling and two-axis inertia.
+
+## Runtime Tuning (USB Raw HID)
+
+`roBa_R` builds the processor with `ROBA_SCROLL_RUNTIME` and exposes a third
+HID interface dedicated to tuning:
+
+- `HID_0`: ZMK keyboard/mouse (unchanged);
+- `HID_1`: read-only `RoBaStatus` transport `0xFF60/0x01` (unchanged);
+- `HID_2`: tuning transport `0xFF60/0x61`, no Report ID, 32-byte Input and
+  32-byte Output reports (`CONFIG_ROBA_TUNE_HID=y` with
+  `CONFIG_USB_HID_DEVICE_COUNT=3`).
+
+The self-contained MIT implementation lives in `src/roba_tune_protocol.h`,
+`src/roba_tune_hid.c` and `tools/roba_tune.py`. Frames are fixed 32 bytes:
+request `[ver=1, seq, cmd, payload[29]]`, response
+`[ver=1, seq, status, payload[29]]`, little-endian with zero padding.
+Commands are `GET_STATUS`, `GET_FIELD`, `SET_FIELDS` (1..5 atomic pairs),
+`SAVE`, `REVERT` and `RESET`. `SET_FIELDS` updates RAM only; `SAVE` is the
+only command that writes NVS. EP0 `SET_REPORT` callbacks only queue the
+32-byte request; a system-workqueue handler applies it and sends the response
+from a static DMA-safe TX buffer, so it is serialized with scroll processing.
+
+`tools/roba_tune.py` is a zero-dependency Windows Python CLI (stdlib plus
+`ctypes` SetupAPI/HID/kernel32). It matches only VID `0x1D50`, PID `0x615E`,
+Usage Page `0xFF60`, Usage `0x61`, and accepts 33-byte Windows writes with a
+leading `0x00` Report ID byte.
+
+```powershell
+python tools/roba_tune.py status
+python tools/roba_tune.py preset trackpad-b          # 0.1 s RAM trial
+python tools/roba_tune.py preset trackpad-b --save   # also write NVS
+python tools/roba_tune.py set decay-fast=990 friction=320
+python tools/roba_tune.py export-dts
+```
+
+Built-in presets: `trackpad-b`, `trackpad-c`, `trackpad-e`, `inertia-985`,
+`no-coast`. `set` and `preset` automatically split updates into batches of at
+most five fields. `export-dts` prints all 26 current values in paste-ready
+`roBa.dtsi` property form.
 
 ## Host Tests
 

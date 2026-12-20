@@ -125,19 +125,28 @@
 
         axis = <0>;
         layer = <11>;
-        scale = <4>;
+        /* Owner-accepted golden trackball scroll preset (2026-12-20). */
+        scale = <22>;
         scale-div = <60>;
         active-low-speed-threshold = <20>;
         active-low-speed-boost = <0>;
         active-low-speed-eager = <500>;
         tick = <8>;
-        gain = <500>;
-        blend = <500>;
-        start = <12>;
-        move = <20>;
-        min-events = <4>;
-        friction = <14>;
-        stop = <3>;
+        gain = <800>;
+        blend = <200>;
+        start = <6>;
+        move = <6>;
+        min-events = <3>;
+        decel-samples = <3>;
+        decel-ratio = <820>;
+        release = <16>;
+        fast = <0>;
+        slow = <0>;
+        decay-fast = <992>;
+        decay-slow = <992>;
+        decay-tail = <992>;
+        friction = <55>;
+        stop = <1>;
         axis-mode = <0>;
         snap-x-ratio = <5 8>;
         snap-y-ratio = <1 1>;
@@ -150,6 +159,25 @@
         snap-idle-ms = <175>;
         snap-switch = <1>;
         invert-y;
+    };
+
+    roba_pointer: roba_pointer {
+        status = "disabled";
+        compatible = "zmk,input-processor-roba-pointer";
+        #input-processor-cells = <0>;
+
+        /* Owner-confirmed trackpad-feel pointer preset (2026-12-20):
+         * immediate vector speed tracking with EMA smoothing, no
+         * per-axis reversal braking. */
+        scale-x = <140>;
+        scale-y = <140>;
+        rotation-deg = <0>;
+        min-factor = <1000>;
+        max-factor = <6100>;
+        speed-threshold = <180>;
+        speed-max = <950>;
+        accel-exp = <1>;
+        smooth = <0>;
     };
 };
 

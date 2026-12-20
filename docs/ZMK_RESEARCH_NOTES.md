@@ -29,9 +29,30 @@ interface on `roBa_R`:
 - control `GET_REPORT` provides an initial snapshot;
 - interrupt input reports are sent for layer, central battery, peripheral
   battery, and USB connection events;
-- `CONFIG_USB_HID_DEVICE_COUNT=2` creates `HID_1` without changing ZMK's
-  keyboard/mouse `HID_0`;
 - the existing `studio-rpc-usb-uart` CDC transport is not reused or modified.
+
+### Runtime tuning transport
+
+`roBa_R` now sets `CONFIG_USB_HID_DEVICE_COUNT=3` and `CONFIG_ROBA_TUNE_HID=y`:
+`HID_0` stays keyboard/mouse, `HID_1` stays the read-only status collection
+above, and `HID_2` carries a separate tuning collection with Usage Page
+`0xFF60` / Usage `0x61` (no Report ID, 32-byte Input and Output reports).
+It accepts control `SET_REPORT` (Output or Feature, 32 bytes or 33 bytes with
+leading `0x00`), queues the frame in a `k_msgq` and applies it on the system
+workqueue via the self-contained MIT protocol in `src/roba_tune_protocol.h`
+and `src/roba_tune_hid.c`. Responses are sent from a static DMA-safe buffer
+after `roba_scroll_runtime_*` API calls; `SET_FIELDS` is RAM only and `SAVE`
+writes NVS. No bootloader operation is reachable from this transport.
+
+The host side is `tools/roba_tune.py`, a stdlib + `ctypes` Windows CLI that
+strictly enumerates VID `0x1D50`, PID `0x615E`, Usage Page `0xFF60`,
+Usage `0x61` (never the `0x01` status collection or keyboard/mouse).
+It provides `status`, `dump`, `get`, `set`, `preset`, `save`, `revert`,
+`reset` and `export-dts`; see `docs/ROBA_SCROLL_MODULE.md` for presets and
+protocol details. Offline tests live under `tests/tune_protocol/` (C) and
+`tests/tune_cli/` (Python). The Magic Trackpad fit B defaults in
+`boards/shields/roBa/roBa.dtsi` are `start=12`, `decel-samples=3`,
+`decay-fast/slow/tail=988`, `friction=260`, `stop=3`.
 
 The Windows client uses Win32 SetupAPI/HID APIs rather than WinRT `HidDevice`.
 Microsoft documents that WinRT HID access requires package DeviceCapability

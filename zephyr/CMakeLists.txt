@@ -1,9 +1,26 @@
+# Public headers for this module live in ../include (e.g.
+# <zmk/roba_pointer_runtime.h>) and are shared by the processor, the HID
+# tuning transport and host tests.
+zephyr_include_directories(${CMAKE_CURRENT_LIST_DIR}/../include)
+
 if(CONFIG_ROBA_STATUS)
   target_sources(app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../src/roba_status.c)
 endif()
 
+if(CONFIG_ROBA_POINTER)
+  target_sources(app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../src/input_processor_roba_pointer.c)
+endif()
+
 if(CONFIG_ROBA_ENCODER_SCROLL)
   target_sources(app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../src/behavior_roba_encoder_scroll.c)
+endif()
+
+if(CONFIG_ROBA_BOOTLOADER_1200)
+  target_sources(app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../src/roba_bootloader_1200.c)
+endif()
+
+if(CONFIG_ROBA_TUNE_HID)
+  target_sources(app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../src/roba_tune_hid.c)
 endif()
 
 # Build pairing is opt-in locally and always present in the normal CI workflow.

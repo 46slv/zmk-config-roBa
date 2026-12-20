@@ -123,6 +123,10 @@ static void coast_handler(struct k_work *work) {
     if (ret < 0 && ret != -ENOTSUP) {
         LOG_WRN("Failed to emit coast report: %d", ret);
     }
+    /* An endpoint/layer listener may reset state while emit_scroll() blocked. */
+    if (data->runtime_state != ROBA_ENCODER_SCROLL_COASTING) {
+        return;
+    }
 
     data->coast_index++;
     if (data->coast_index >= config->coast_ticks) {
@@ -237,6 +241,10 @@ static int process_sensor_data(struct zmk_behavior_binding *binding,
         if (ret < 0 && ret != -ENOTSUP) {
             LOG_WRN("Failed to emit encoder scroll report: %d", ret);
         }
+        /* An endpoint/layer listener may reset state while emit_scroll() blocked. */
+        if (data->runtime_state != ROBA_ENCODER_SCROLL_TRACKING) {
+            break;
+        }
     }
 
     if (config->inertia_enabled && data->acceleration.inertia_armed) {
@@ -250,13 +258,9 @@ static int behavior_roba_encoder_scroll_init(const struct device *dev) {
     struct behavior_roba_encoder_scroll_data *data = dev->data;
     const struct behavior_roba_encoder_scroll_config *config = dev->config;
 
-    if (config->acceleration.six_x_ms > config->acceleration.four_x_ms ||
-        config->acceleration.four_x_ms > config->acceleration.two_x_ms ||
-        config->acceleration.two_x_ms >= config->acceleration.reset_ms ||
-        config->acceleration.fast_streak == 0 || config->acceleration.inertia_streak == 0 ||
-        config->base_delta <= 0 || config->coast_tick_ms == 0 ||
-        config->coast_start_multiplier == 0 || config->coast_ticks == 0 ||
-        config->coast_ticks > config->coast_start_multiplier) {
+    if (!roba_encoder_scroll_config_valid(
+            &config->acceleration, config->stop_ms, config->base_delta, config->coast_tick_ms,
+            config->coast_start_multiplier, config->coast_ticks)) {
         LOG_ERR("Invalid encoder scroll configuration");
         return -EINVAL;
     }

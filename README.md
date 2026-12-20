@@ -23,6 +23,17 @@ Encoder scroll tuning and Windows-side wheel-event monitoring:
 - [`docs/ROTARY_ENCODER_SCROLL_OPTIMIZATION.md`](docs/ROTARY_ENCODER_SCROLL_OPTIMIZATION.md)
 - [`docs/ENCODER_SCROLL_MONITORING.md`](docs/ENCODER_SCROLL_MONITORING.md)
 
+Live scroll tuning over USB Raw HID (`HID_2`, Usage Page `0xFF60`, Usage
+`0x61`) with the zero-dependency Windows CLI `tools/roba_tune.py`:
+
+- [`docs/ROBA_SCROLL_MODULE.md`](docs/ROBA_SCROLL_MODULE.md)
+
+```powershell
+python tools/roba_tune.py preset trackpad-b          # 0.1 s RAM trial
+python tools/roba_tune.py preset trackpad-b --save   # persist to NVS
+python tools/roba_tune.py export-dts                 # paste into roBa.dtsi
+```
+
 ## 大西配列とCombo
 大西配列かつコンボを多用するスタイルを目指しています。
 人差し指から小指までが極力移動しない、理想的なキー配列を模索しております…。
