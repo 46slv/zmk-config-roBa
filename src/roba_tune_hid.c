@@ -18,8 +18,8 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/util.h>
-#include <zephyr/usb/class/usb_hid.h>
 #include <zephyr/usb/usb_device.h>
+#include <zephyr/usb/class/usb_hid.h>
 
 #include <zmk/usb.h>
 
@@ -58,8 +58,8 @@ static const uint8_t roba_tune_hid_report_desc[] = {
 };
 
 static const struct device *tune_hid_dev;
-static K_MSGQ_DEFINE(tune_req_msgq, ROBA_TUNE_REPORT_SIZE, ROBA_TUNE_HID_REPORT_COUNT,
-                     ROBA_TUNE_HID_REPORT_ALIGN);
+K_MSGQ_DEFINE(tune_req_msgq, ROBA_TUNE_REPORT_SIZE, ROBA_TUNE_HID_REPORT_COUNT,
+              ROBA_TUNE_HID_REPORT_ALIGN);
 static K_SEM_DEFINE(tune_tx_sem, 1, 1);
 static struct k_work tune_work;
 /* Static buffer kept outside the stack because hid_int_ep_write hands it to
