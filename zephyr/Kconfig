@@ -29,4 +29,17 @@ config ROBA_STATUS_USB
       packet over USB. It remains separate from keyboard/mouse HID and the ZMK
       Studio CDC transport.
 
+config ROBA_BOOTLOADER_1200
+    bool "Enter UF2 bootloader on a 1200-baud USB CDC touch"
+    default y if SHIELD_ROBA_R
+    depends on ZMK_USB && USB_CDC_ACM
+    depends on $(dt_chosen_enabled,zmk_bootloader_1200_uart) || $(dt_chosen_enabled,zmk_studio_rpc_uart) || $(dt_nodelabel_enabled,board_cdc_acm_uart)
+    select UART_LINE_CTRL
+    help
+      Watches the USB CDC ACM port used by ZMK Studio RPC (or an explicitly
+      chosen port). When the host selects 1200 baud with DTR low for two
+      consecutive checks, reboot through sys_reboot(RST_UF2) (the same
+      Adafruit GPREGRET=0x57 path as ZMK v0.3's &bootloader) so the UF2
+      bootloader starts in USB MSC mode. Does not enable RETENTION_BOOT_MODE.
+
 endmenu

@@ -6,6 +6,10 @@ if(CONFIG_ROBA_ENCODER_SCROLL)
   target_sources(app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../src/behavior_roba_encoder_scroll.c)
 endif()
 
+if(CONFIG_ROBA_BOOTLOADER_1200)
+  target_sources(app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../src/roba_bootloader_1200.c)
+endif()
+
 # Build pairing is opt-in locally and always present in the normal CI workflow.
 # The build ID names a particular pair; it is not an attestation of the UF2 bytes.
 if(CONFIG_SHIELD_ROBA_R OR CONFIG_SHIELD_ROBA_L)
