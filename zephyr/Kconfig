@@ -29,11 +29,16 @@ config ROBA_STATUS_USB
       packet over USB. It remains separate from keyboard/mouse HID and the ZMK
       Studio CDC transport.
 
+# dt_chosen_enabled takes the literal /chosen property name, which contains a
+# comma. Pass it through a preprocessor variable first, as ZMK Studio does.
+DT_CHOSEN_ROBA_BOOTLOADER_1200_UART := zmk,bootloader-1200-uart
+DT_CHOSEN_ROBA_STUDIO_RPC_UART := zmk,studio-rpc-uart
+
 config ROBA_BOOTLOADER_1200
     bool "Enter UF2 bootloader on a 1200-baud USB CDC touch"
     default y if SHIELD_ROBA_R
     depends on ZMK_USB && USB_CDC_ACM
-    depends on $(dt_chosen_enabled,zmk_bootloader_1200_uart) || $(dt_chosen_enabled,zmk_studio_rpc_uart) || $(dt_nodelabel_enabled,board_cdc_acm_uart)
+    depends on $(dt_chosen_enabled,$(DT_CHOSEN_ROBA_BOOTLOADER_1200_UART)) || $(dt_chosen_enabled,$(DT_CHOSEN_ROBA_STUDIO_RPC_UART)) || $(dt_nodelabel_enabled,board_cdc_acm_uart)
     select UART_LINE_CTRL
     help
       Watches the USB CDC ACM port used by ZMK Studio RPC (or an explicitly
