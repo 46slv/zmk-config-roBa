@@ -1,12 +1,63 @@
 name: Build
-on: 
+on:
   workflow_dispatch:
   push:
     paths:
       - config/**
       - boards/**
+      - src/**
+      - zephyr/**
+      - tools/roba_firmware_pair.py
+      - tests/firmware_pair/**
+      - windows/**
       - build.yaml
- 
+      - .github/workflows/build.yml
+
+permissions:
+  contents: read
+
 jobs:
   build:
     uses: zmkfirmware/zmk/.github/workflows/build-user-config.yml@v0.3
+
+  firmware-pair:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: firmware
+          path: firmware
+      - name: Verify and group both tagged UF2s
+        run: |
+          python3 -m unittest discover -s tests/firmware_pair
+          python3 tools/roba_firmware_pair.py \
+            --right firmware/roBa_R-seeeduino_xiao_ble-zmk.uf2 \
+            --left firmware/roBa_L-seeeduino_xiao_ble-zmk.uf2 \
+            --commit "$(git rev-parse HEAD)" \
+            --build-set "gha-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --out package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: roBa-pair-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: package/
+          if-no-files-found: error
+
+  windows-status:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Test Windows Status including legacy and new firmware reports
+        run: dotnet test windows/RoBaStatus.Tests/RoBaStatus.Tests.csproj -c Release
+      - name: Publish through the regular entry point
+        run: ./windows/publish.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RoBaStatus-win-x64
+          path: artifacts/RoBaStatus-win-x64/
+          if-no-files-found: error

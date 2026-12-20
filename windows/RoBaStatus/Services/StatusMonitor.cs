@@ -1,4 +1,5 @@
 using RoBaStatus.Models;
+using RoBaStatus.Protocol;
 
 namespace RoBaStatus.Services;
 
@@ -38,6 +39,7 @@ public sealed class StatusMonitor : IAsyncDisposable
 
     private async Task RefreshCoreAsync(CancellationToken cancellationToken)
     {
+        _status.RecordedBuild = FlashRecord.Read(FlashRecord.DefaultPath);
         try
         {
             if (await _usb.TryRefreshAsync(cancellationToken))
@@ -77,6 +79,7 @@ public sealed class StatusMonitor : IAsyncDisposable
             _status.Message = $"再接続待ち: {ex.Message}";
         }
 
+        _status.LiveBuild = BuildIdentity.Unknown;
         _status.Transport = ConnectionTransport.None;
         _status.IsConnected = false;
         if (!_status.Message.StartsWith("再接続待ち", StringComparison.Ordinal))

@@ -13,6 +13,8 @@ public sealed class BleStatusMonitor : IAsyncDisposable
     public static readonly Guid StatusServiceUuid = Guid.Parse("5a0e1000-7c7f-4b52-a8a8-3f5c726f4261");
     public static readonly Guid StatusCharacteristicUuid = Guid.Parse("5a0e1001-7c7f-4b52-a8a8-3f5c726f4261");
 
+    public static readonly Guid BuildCharacteristicUuid = Guid.Parse("5a0e1002-7c7f-4b52-a8a8-3f5c726f4261");
+
     private readonly DeviceStatus _status;
     private BluetoothLEDevice? _device;
     private readonly List<GattCharacteristic> _subscribed = [];
@@ -29,6 +31,7 @@ public sealed class BleStatusMonitor : IAsyncDisposable
         }
 
         ReplaceDevice(device);
+        _status.LiveBuild = BuildIdentity.Unknown;
         await ReadBatteryServicesAsync(device, cancellationToken);
         var hasLayerService = await ReadLayerServiceAsync(device, cancellationToken);
         _status.IsConnected = true;
@@ -119,7 +122,35 @@ public sealed class BleStatusMonitor : IAsyncDisposable
         }
 
         await SubscribeAsync(characteristic);
+        await ReadBuildIdentityAsync(result.Services[0], cancellationToken);
         return true;
+    }
+
+    private async Task ReadBuildIdentityAsync(GattDeviceService service, CancellationToken cancellationToken)
+    {
+        // Unknown/missing sidecar must not interrupt the existing 12-byte status path.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(2));
+        try
+        {
+            var chars = await service.GetCharacteristicsForUuidAsync(
+                BuildCharacteristicUuid, BluetoothCacheMode.Uncached).AsTask(timeout.Token);
+            if (chars.Status == GattCommunicationStatus.Success && chars.Characteristics.Count == 1)
+            {
+                var read = await chars.Characteristics[0].ReadValueAsync(BluetoothCacheMode.Uncached)
+                    .AsTask(timeout.Token);
+                if (read.Status == GattCommunicationStatus.Success)
+                {
+                    _status.LiveBuild = BuildIdentityParser.Parse(ToBytes(read.Value));
+                }
+            }
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+        }
     }
 
     private async Task SubscribeAsync(GattCharacteristic characteristic)

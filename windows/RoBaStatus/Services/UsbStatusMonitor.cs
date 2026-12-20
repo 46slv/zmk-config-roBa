@@ -25,6 +25,7 @@ public sealed class UsbStatusMonitor : IDisposable
         {
             if (_device.IsConnected)
             {
+                ReadBuildIdentity();
                 return Task.FromResult(true);
             }
 
@@ -43,9 +44,18 @@ public sealed class UsbStatusMonitor : IDisposable
             throw new InvalidDataException("USB状態パケットを読み取れません");
         }
 
+        ReadBuildIdentity();
         _device.ReportReceived += OnReportReceived;
         _device.StartReading();
         return Task.FromResult(true);
+    }
+
+    private void ReadBuildIdentity()
+    {
+        _status.LiveBuild = _device is not null &&
+            _device.TryGetFeatureReport(BuildIdentityParser.UsbReportId, out var bytes)
+                ? BuildIdentityParser.ParseUsb(bytes)
+                : BuildIdentity.Unknown;
     }
 
     private void OnReportReceived(byte[] bytes) => Apply(bytes);
