@@ -125,27 +125,28 @@
 
         axis = <0>;
         layer = <11>;
-        scale = <4>;
+        /* Owner-accepted golden trackball scroll preset (2026-12-20). */
+        scale = <22>;
         scale-div = <60>;
         active-low-speed-threshold = <20>;
         active-low-speed-boost = <0>;
         active-low-speed-eager = <500>;
         tick = <8>;
-        gain = <500>;
-        blend = <500>;
-        start = <12>;
-        move = <20>;
-        min-events = <4>;
-        /* Arm inertia reliably while the trackball is physically decelerating
-         * (decel-samples = 3). */
+        gain = <800>;
+        blend = <200>;
+        start = <6>;
+        move = <6>;
+        min-events = <3>;
         decel-samples = <3>;
-        /* Magic Trackpad measured-fit plan B: slow decay (988) with stronger
-         * friction (260) to suppress jumpy coasting. */
-        decay-fast = <988>;
-        decay-slow = <988>;
-        decay-tail = <988>;
-        friction = <260>;
-        stop = <3>;
+        decel-ratio = <820>;
+        release = <16>;
+        fast = <0>;
+        slow = <0>;
+        decay-fast = <992>;
+        decay-slow = <992>;
+        decay-tail = <992>;
+        friction = <55>;
+        stop = <1>;
         axis-mode = <0>;
         snap-x-ratio = <5 8>;
         snap-y-ratio = <1 1>;
@@ -158,6 +159,22 @@
         snap-idle-ms = <175>;
         snap-switch = <1>;
         invert-y;
+    };
+
+    roba_pointer: roba_pointer {
+        status = "disabled";
+        compatible = "zmk,input-processor-roba-pointer";
+        #input-processor-cells = <0>;
+
+        scale-x = <100>;
+        scale-y = <100>;
+        rotation-deg = <0>;
+        min-factor = <1000>;
+        max-factor = <3500>;
+        speed-threshold = <350>;
+        speed-max = <2800>;
+        accel-exp = <2>;
+        smooth = <0>;
     };
 };
 

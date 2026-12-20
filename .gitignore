@@ -16,3 +16,7 @@ tests/encoder_scroll/test_encoder_scroll
 tests/encoder_scroll/test_encoder_scroll.exe
 tests/tune_protocol/test_tune_protocol
 tests/tune_protocol/test_tune_protocol.exe
+tests/pointer/test_pointer_s0
+tests/pointer/test_pointer_s0.exe
+tests/pointer/test_pointer_s1
+tests/pointer/test_pointer_s1.exe

@@ -1,7 +1,7 @@
 CC ?= cc
 CFLAGS ?= -std=c11 -Wall -Wextra -Werror -pedantic
 ROBA_SCROLL_MODULE_DIR ?= ../zmk-input-processor-roba-scroll
-CPPFLAGS += -I../../src -I$(ROBA_SCROLL_MODULE_DIR)/include
+CPPFLAGS += -I../../src -I../../include -I$(ROBA_SCROLL_MODULE_DIR)/include
 
 TARGET := test_tune_protocol
 

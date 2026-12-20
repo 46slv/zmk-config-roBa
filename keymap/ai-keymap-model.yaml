@@ -2,7 +2,7 @@ schema_version: 1
 model_role: ai_context_index
 source:
   zmk_keymap: config/roBa.keymap
-  sha256: 9dd08bc7462c6105fd842a5a32713a1cd9a5749f8e9b00335c01792daf50cdfa
+  sha256: ec945a988f92d64ab76f98d699ac8a6e865b20a88d0dd0c66bdf1a7a1ab64d8c
   detailed_map: docs/ROBA_KEYMAP_MAP.md
   research_notes: docs/ZMK_RESEARCH_NOTES.md
   generated: false

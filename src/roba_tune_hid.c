@@ -5,8 +5,11 @@
  * by ZMK v0.3.  HID_0 remains keyboard/mouse, HID_1 remains the read-only
  * RoBaStatus transport, and HID_2 carries the 32-byte tuning protocol on
  * usage page 0xFF60 / usage 0x61.  Requests received in the USB control
- * callback are only queued; the system workqueue applies them so they are
- * serialized with roba_scroll input processing and never block EP0.
+ * callback are only queued; ordinary commands run on the system workqueue
+ * so they are serialized with roba_scroll/roba_pointer input processing and
+ * never block EP0.  SAVE and RESET (which touch NVS/flash) are handed to a
+ * dedicated low-priority 4 KiB worker thread so the system workqueue
+ * (trackball/scroll/timers) is never stalled.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -31,6 +34,11 @@ LOG_MODULE_REGISTER(roba_tune_hid, CONFIG_ZMK_LOG_LEVEL);
 #define ROBA_TUNE_HID_REPORT_COUNT 4
 #define ROBA_TUNE_HID_REPORT_ALIGN 4
 #define ROBA_TUNE_HID_TX_TIMEOUT_MS 100
+/* Dedicated low-priority worker for NVS/flash operations (SAVE, RESET).
+ * Keeping it off the system workqueue means trackball/scroll/timer work is
+ * never stalled by a BLE-synced flash write, while ordinary tuning commands
+ * still answer immediately on the system workqueue. */
+#define ROBA_TUNE_IO_STACK_SIZE 4096
 
 #define HID_GET_REPORT_TYPE_MASK 0xff00
 #define HID_SET_REPORT_TYPE_OUTPUT 0x200
@@ -59,6 +67,8 @@ static const uint8_t roba_tune_hid_report_desc[] = {
 
 static const struct device *tune_hid_dev;
 K_MSGQ_DEFINE(tune_req_msgq, ROBA_TUNE_REPORT_SIZE, ROBA_TUNE_HID_REPORT_COUNT,
+              ROBA_TUNE_HID_REPORT_ALIGN);
+K_MSGQ_DEFINE(tune_io_msgq, ROBA_TUNE_REPORT_SIZE, ROBA_TUNE_HID_REPORT_COUNT,
               ROBA_TUNE_HID_REPORT_ALIGN);
 static K_SEM_DEFINE(tune_tx_sem, 1, 1);
 static struct k_work tune_work;
@@ -138,32 +148,65 @@ static const struct hid_ops tune_hid_ops = {
 #endif
 };
 
+static void tune_send_response(const uint8_t resp[ROBA_TUNE_REPORT_SIZE]) {
+    if (tune_hid_dev == NULL) {
+        return;
+    }
+
+    if (k_sem_take(&tune_tx_sem, K_MSEC(ROBA_TUNE_HID_TX_TIMEOUT_MS)) != 0) {
+        LOG_WRN("roBa tune HID transmit busy; dropping response");
+        return;
+    }
+
+    memcpy(tune_tx_buf, resp, sizeof(tune_tx_buf));
+    int ret = hid_int_ep_write(tune_hid_dev, tune_tx_buf, sizeof(tune_tx_buf), NULL);
+    if (ret != 0) {
+        k_sem_give(&tune_tx_sem);
+        if (ret != -ENODEV && ret != -EAGAIN) {
+            LOG_WRN("Failed to send roBa tune response: %d", ret);
+        }
+    }
+}
+
+static void tune_process_frame(const uint8_t *req) {
+    uint8_t resp[ROBA_TUNE_REPORT_SIZE];
+    roba_tune_protocol_handle(req, resp);
+    tune_send_response(resp);
+}
+
+static bool tune_is_slow_command(uint8_t cmd) {
+    return cmd == ROBA_TUNE_CMD_SAVE || cmd == ROBA_TUNE_CMD_RESET;
+}
+
+static void tune_io_thread_fn(void *p1, void *p2, void *p3) {
+    ARG_UNUSED(p1);
+    ARG_UNUSED(p2);
+    ARG_UNUSED(p3);
+
+    uint8_t req[ROBA_TUNE_REPORT_SIZE];
+    while (true) {
+        if (k_msgq_get(&tune_io_msgq, req, K_FOREVER) == 0) {
+            tune_process_frame(req);
+        }
+    }
+}
+
+K_THREAD_DEFINE(tune_io_thread, ROBA_TUNE_IO_STACK_SIZE, tune_io_thread_fn, NULL, NULL, NULL,
+                K_LOWEST_APPLICATION_THREAD_PRIO, 0, 0);
+
 static void tune_work_handler(struct k_work *work) {
     ARG_UNUSED(work);
 
     uint8_t req[ROBA_TUNE_REPORT_SIZE];
-    uint8_t resp[ROBA_TUNE_REPORT_SIZE];
 
     while (k_msgq_get(&tune_req_msgq, req, K_NO_WAIT) == 0) {
-        roba_tune_protocol_handle(req, resp);
-
-        if (tune_hid_dev == NULL) {
-            continue;
-        }
-
-        if (k_sem_take(&tune_tx_sem, K_MSEC(ROBA_TUNE_HID_TX_TIMEOUT_MS)) != 0) {
-            LOG_WRN("roBa tune HID transmit busy; dropping response");
-            continue;
-        }
-
-        memcpy(tune_tx_buf, resp, sizeof(tune_tx_buf));
-        int ret = hid_int_ep_write(tune_hid_dev, tune_tx_buf, sizeof(tune_tx_buf), NULL);
-        if (ret != 0) {
-            k_sem_give(&tune_tx_sem);
-            if (ret != -ENODEV && ret != -EAGAIN) {
-                LOG_WRN("Failed to send roBa tune response: %d", ret);
+        if (tune_is_slow_command(req[2])) {
+            if (k_msgq_put(&tune_io_msgq, req, K_NO_WAIT) != 0) {
+                LOG_WRN("roBa tune slow queue full; dropping frame");
             }
+            continue;
         }
+        tune_process_frame(req);
     }
 }
 

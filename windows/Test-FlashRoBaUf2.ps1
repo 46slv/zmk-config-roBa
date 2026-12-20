@@ -182,7 +182,7 @@ try {
     # --------------------------------------------------------- syntax check
     $parseTokens = $null
     $parseErrors = $null
-    [void][System.Management.Automation.Language.Parser]::ParseFile($script:FlashScript, [ref]$parseTokens, [ref]$parseErrors)
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($script:FlashScript, [ref]$parseTokens, [ref]$parseErrors)
     if ($parseErrors.Count -gt 0) {
         Write-Host "[FAIL] PowerShell parser reported $($parseErrors.Count) error(s)"
         foreach ($err in $parseErrors) {
@@ -191,6 +191,63 @@ try {
         $exitFailures++
     } else {
         Write-Host "[PASS] PowerShell parser accepted Flash-RoBaUf2.ps1 ($($parseTokens.Count) tokens)"
+    }
+
+    $flashText = [IO.File]::ReadAllText($script:FlashScript)
+
+    # --------------------------------------------- new flasher bugfix checks
+    $expectedBoardIds = @(
+        'Seeed_XIAO_nRF52840_Sense',
+        'Seeed_XIAO_nRF52840',
+        'nRF52840-SeeedXiao-v1',
+        'nRF52840-SeeedXiaoSense-v1'
+    )
+    $boardDefault = $null
+    $boardParam = $ast.ParamBlock.Parameters | Where-Object {
+        $_.Name.VariablePath.UserPath -eq 'ExpectedBoardId'
+    } | Select-Object -First 1
+    if ($null -ne $boardParam -and $null -ne $boardParam.DefaultValue) {
+        try {
+            $boardDefault = @(& ([scriptblock]::Create($boardParam.DefaultValue.Extent.Text)))
+        } catch {
+            $boardDefault = $null
+        }
+    }
+    $missingBoardIds = @()
+    if ($null -eq $boardDefault) {
+        $missingBoardIds = $expectedBoardIds
+    } else {
+        foreach ($id in $expectedBoardIds) {
+            if ($boardDefault -notcontains $id) { $missingBoardIds += $id }
+        }
+    }
+    if ($missingBoardIds.Count -gt 0) {
+        Write-Host "[FAIL] ExpectedBoardId defaults missing factory Seeed board IDs: $($missingBoardIds -join ', ')"
+        $exitFailures++
+    } else {
+        Write-Host "[PASS] ExpectedBoardId default includes all four factory Seeed board IDs"
+    }
+
+    if ($flashText -match 'Get-FileHash') {
+        Write-Host "[FAIL] Flash-RoBaUf2.ps1 still references Get-FileHash (module auto-load dependency)"
+        $exitFailures++
+    } elseif ($flashText -notmatch '\[System\.Security\.Cryptography\.SHA256\]::Create\(\)') {
+        Write-Host "[FAIL] Flash-RoBaUf2.ps1 does not use .NET SHA256 helper"
+        $exitFailures++
+    } else {
+        Write-Host "[PASS] SHA-256 uses .NET cryptography directly (no Get-FileHash dependency)"
+    }
+
+    $hasTargetRootJoinPath = $flashText -match 'Join-Path\s+\$target\.Root'
+    $hasCombineInfo = $flashText -match '\[IO\.Path\]::Combine\(\$target\.Root,\s*''INFO_UF2\.TXT''\)'
+    $hasSafeTestPath = $flashText -match 'Test-Path -LiteralPath \$infoPath'
+    $hasTryAroundTestPath = $flashText -match 'try\s*\{\s*\$stillThere = Test-Path -LiteralPath \$infoPath\s*\}\s*catch\s*\{\s*\$stillThere = \$false\s*\}'
+    if ($hasTargetRootJoinPath -or -not $hasCombineInfo -or -not $hasSafeTestPath -or -not $hasTryAroundTestPath) {
+        Write-Host "[FAIL] Drive disappearance check does not use [IO.Path]::Combine + try/catch-safe Test-Path"
+        Write-Host ("       JoinPathTargetRoot={0} CombineInfo={1} SafeTestPath={2} TryCatch={3}" -f $hasTargetRootJoinPath, $hasCombineInfo, $hasSafeTestPath, $hasTryAroundTestPath)
+        $exitFailures++
+    } else {
+        Write-Host "[PASS] Drive disappearance check avoids Join-Path on removed USB volume and wraps Test-Path in try/catch"
     }
 
     # ------------------------------------------------------------ fixtures

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""roBa live scroll tuning CLI over the roBa USB Raw HID interface.
+"""roBa live scroll/pointer tuning CLI over the roBa USB Raw HID interface.
 
 Self-contained MIT implementation with no third-party dependencies: the
 Windows transport uses only the Python standard library and ctypes bindings to
@@ -34,10 +34,14 @@ USAGE = 0x61
 
 REPORT_SIZE = 32
 PROTOCOL_VERSION = 1
+ABI_VERSION = 2
 HEADER_SIZE = 3
 PAYLOAD_SIZE = REPORT_SIZE - HEADER_SIZE
 MAX_SET_FIELDS = 5
 READ_TIMEOUT_MS = 2000
+# SAVE / RESET touch NVS through BLE-synced flash writes and may take a few
+# seconds on the device; 10 s leaves ample headroom over a 2 s command.
+SAVE_TIMEOUT_MS = 10000
 
 STATUS_OK = 0
 STATUS_BAD_VERSION = 1
@@ -96,6 +100,16 @@ FIELD_DEFS: Tuple[Tuple[int, str], ...] = (
     (24, "snap-angle-offset-deg"),
     (25, "snap-lock-ms"),
     (26, "snap-idle-ms"),
+    # roba_pointer runtime fields (ids 27..35, ABI v2)
+    (27, "ptr-scale-x"),
+    (28, "ptr-scale-y"),
+    (29, "ptr-rotation-deg"),
+    (30, "ptr-min-factor"),
+    (31, "ptr-max-factor"),
+    (32, "ptr-speed-threshold"),
+    (33, "ptr-speed-max"),
+    (34, "ptr-accel-exp"),
+    (35, "ptr-smooth"),
 )
 
 FIELD_NAME_TO_ID: Dict[str, int] = {name: fid for fid, name in FIELD_DEFS}
@@ -159,6 +173,54 @@ PRESETS: Dict[str, Tuple[Tuple[str, int], ...]] = {
         ("friction", 14),
         ("stop", 3),
     ),
+    # roba_pointer presets (ids 27..35)
+    "ptr-balanced": (
+        ("ptr-scale-x", 100),
+        ("ptr-scale-y", 100),
+        ("ptr-rotation-deg", 0),
+        ("ptr-min-factor", 1000),
+        ("ptr-max-factor", 3500),
+        ("ptr-speed-threshold", 350),
+        ("ptr-speed-max", 2800),
+        ("ptr-accel-exp", 2),
+        ("ptr-smooth", 0),
+    ),
+    "ptr-precise": (
+        ("ptr-scale-x", 80),
+        ("ptr-scale-y", 80),
+        ("ptr-rotation-deg", 0),
+        ("ptr-min-factor", 750),
+        ("ptr-max-factor", 3000),
+        ("ptr-speed-threshold", 400),
+        ("ptr-speed-max", 3000),
+        ("ptr-accel-exp", 2),
+        ("ptr-smooth", 0),
+    ),
+    "ptr-fast": (
+        ("ptr-scale-x", 130),
+        ("ptr-scale-y", 130),
+        ("ptr-rotation-deg", 0),
+        ("ptr-min-factor", 1100),
+        ("ptr-max-factor", 4500),
+        ("ptr-speed-threshold", 300),
+        ("ptr-speed-max", 2400),
+        ("ptr-accel-exp", 2),
+        ("ptr-smooth", 0),
+    ),
+    "ptr-linear": (
+        ("ptr-scale-x", 100),
+        ("ptr-scale-y", 100),
+        ("ptr-rotation-deg", 0),
+        ("ptr-min-factor", 1000),
+        ("ptr-max-factor", 3500),
+        ("ptr-speed-threshold", 300),
+        ("ptr-speed-max", 3000),
+        ("ptr-accel-exp", 1),
+        ("ptr-smooth", 0),
+    ),
+    "ptr-rot30": (("ptr-rotation-deg", 30),),
+    "ptr-rot-30": (("ptr-rotation-deg", -30),),
+    "ptr-rot0": (("ptr-rotation-deg", 0),),
 }
 
 
@@ -373,19 +435,30 @@ def format_dts_value(value: int) -> str:
 class TuneClient:
     """Synchronous request/response client over a framed transport."""
 
-    def __init__(self, transport: object):
+    def __init__(
+        self,
+        transport: object,
+        default_timeout_ms: int = READ_TIMEOUT_MS,
+        slow_timeout_ms: int = SAVE_TIMEOUT_MS,
+    ) -> None:
         self.transport = transport
+        self.default_timeout_ms = default_timeout_ms
+        self.slow_timeout_ms = slow_timeout_ms
         self._seq = 0
 
     def _next_seq(self) -> int:
         self._seq = (self._seq + 1) & 0xFF
         return self._seq
 
-    def request(self, cmd: int, payload: bytes = b"") -> bytes:
+    def request(
+        self, cmd: int, payload: bytes = b"", timeout_ms: Optional[int] = None
+    ) -> bytes:
         seq = self._next_seq()
         frame = encode_request(seq, cmd, payload)
+        if timeout_ms is None:
+            timeout_ms = self.default_timeout_ms
         try:
-            raw = self.transport.transact(frame)  # type: ignore[attr-defined]
+            raw = self.transport.transact(frame, timeout_ms=timeout_ms)  # type: ignore[attr-defined]
         except TuneError:
             raise
         except Exception as exc:  # pragma: no cover - defensive wrapper
@@ -438,20 +511,20 @@ class TuneClient:
             results.append(flags)
         return results
 
-    def _request_flags(self, cmd: int) -> int:
-        payload = self.request(cmd)
+    def _request_flags(self, cmd: int, timeout_ms: Optional[int] = None) -> int:
+        payload = self.request(cmd, timeout_ms=timeout_ms)
         if len(payload) < 1:
             raise TuneProtocolError(f"command 0x{cmd:02x} response missing flags byte")
         return payload[0]
 
     def save(self) -> int:
-        return self._request_flags(CMD_SAVE)
+        return self._request_flags(CMD_SAVE, timeout_ms=self.slow_timeout_ms)
 
     def revert(self) -> int:
         return self._request_flags(CMD_REVERT)
 
     def reset(self) -> int:
-        return self._request_flags(CMD_RESET)
+        return self._request_flags(CMD_RESET, timeout_ms=self.slow_timeout_ms)
 
     def dump(self) -> Tuple[TuneStatus, List[FieldInfo]]:
         status = self.get_status()
@@ -875,13 +948,17 @@ class WindowsHidTransport:
             raise TuneTransportError(f"{label} completion failed (Win32 error {err})")
         return int(result.value)
 
-    def _write_frame(self, request: bytes) -> None:
+    def _write_frame(self, request: bytes, timeout_ms: int = READ_TIMEOUT_MS) -> None:
         # Windows requires a leading Report ID byte even when the descriptor
         # does not declare Report IDs: 0x00 + 32-byte payload = 33 bytes.
         payload = b"\x00" + bytes(request)
         buf = ctypes.create_string_buffer(payload, len(payload))
         written = self._overlapped_io(
-            self._api.kernel32.WriteFile, buf, len(payload), READ_TIMEOUT_MS, "WriteFile"
+            self._api.kernel32.WriteFile,
+            buf,
+            len(payload),
+            timeout_ms,
+            "WriteFile",
         )
         if written != len(payload):
             raise TuneTransportError(
@@ -906,20 +983,21 @@ class WindowsHidTransport:
             f"unexpected input report length {read} (report ID byte {data[:1].hex()})"
         )
 
-    def transact(self, request: bytes) -> bytes:
+    def transact(self, request: bytes, timeout_ms: int = READ_TIMEOUT_MS) -> bytes:
         if self._closed:
             raise TuneTransportError("transport is closed")
         if len(request) != REPORT_SIZE:
             raise TuneProtocolError(
                 f"request frame must be {REPORT_SIZE} bytes, got {len(request)}"
             )
-        self._write_frame(request)
-        deadline = time.monotonic() + READ_TIMEOUT_MS / 1000.0
+        timeout_ms = max(1, int(timeout_ms))
+        self._write_frame(request, timeout_ms)
+        deadline = time.monotonic() + timeout_ms / 1000.0
         while True:
             remaining_ms = int((deadline - time.monotonic()) * 1000.0)
             if remaining_ms <= 0:
                 raise TuneTimeoutError(
-                    f"timed out after {READ_TIMEOUT_MS} ms waiting for response"
+                    f"timed out after {timeout_ms} ms waiting for response"
                 )
             frame = self._read_frame(remaining_ms)
             # Ignore stale/unsolicited frames whose sequence byte does not match.
@@ -1060,14 +1138,28 @@ def cmd_reset(client: TuneClient, args: argparse.Namespace) -> int:
 
 
 def format_export_dts(infos: Sequence[FieldInfo]) -> str:
+    scroll_infos = [info for info in infos if roba_tune_is_scroll_name(info.name)]
+    pointer_infos = [info for info in infos if not roba_tune_is_scroll_name(info.name)]
     lines = [
-        "/* roBa scroll runtime configuration export (protocol v1).",
-        " * Paste these properties into the roba_scroll node in roBa.dtsi.",
+        "/* roBa runtime configuration export (protocol v1, ABI v2).",
+        " * Paste these properties into the roba_scroll and roba_pointer nodes in roBa.dtsi.",
         " */",
+        "&roba_scroll {",
     ]
-    for info in infos:
+    for info in scroll_infos:
         lines.append(f"        {info.name} = <{format_dts_value(info.current)}>;")
+    lines.append("};")
+    lines.append("")
+    lines.append("&roba_pointer {")
+    for info in pointer_infos:
+        name = info.name[4:] if info.name.startswith("ptr-") else info.name
+        lines.append(f"        {name} = <{format_dts_value(info.current)}>;")
+    lines.append("};")
     return "\n".join(lines)
+
+
+def roba_tune_is_scroll_name(name: str) -> bool:
+    return (not name.startswith("ptr-")) and name in FIELD_NAME_TO_ID and FIELD_NAME_TO_ID[name] <= 26
 
 
 def cmd_export_dts(client: TuneClient, args: argparse.Namespace) -> int:
@@ -1076,25 +1168,54 @@ def cmd_export_dts(client: TuneClient, args: argparse.Namespace) -> int:
     return 0
 
 
+def _positive_timeout(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"invalid timeout: {value}") from exc
+    if parsed < 1:
+        raise argparse.ArgumentTypeError("timeout must be at least 1 ms")
+    return parsed
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="roba_tune.py",
         description=(
-            "Live tune roBa scroll settings over USB Raw HID "
+            "Live tune roBa scroll and pointer settings over USB Raw HID "
             "(VID 0x1D50, PID 0x615E, Usage Page 0xFF60, Usage 0x61)."
         ),
     )
+    parser.add_argument(
+        "--timeout-ms",
+        dest="global_timeout_ms",
+        type=_positive_timeout,
+        default=None,
+        help="Override the response timeout for this command (default 2000 ms; save/reset 10000 ms)",
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
+    def add_timeout(sp: argparse.ArgumentParser) -> None:
+        sp.add_argument(
+            "--timeout-ms",
+            dest="timeout_ms",
+            type=_positive_timeout,
+            default=None,
+            help="Override the response timeout in milliseconds",
+        )
+
     p = sub.add_parser("status", help="Show runtime configuration status flags")
+    add_timeout(p)
     p.set_defaults(func=cmd_status)
 
-    p = sub.add_parser("dump", help="Show all 26 runtime fields")
+    p = sub.add_parser("dump", help="Show all 35 runtime fields")
     p.add_argument("--json", action="store_true", help="Emit JSON")
+    add_timeout(p)
     p.set_defaults(func=cmd_dump)
 
     p = sub.add_parser("get", help="Read one or more fields")
     p.add_argument("fields", nargs="+", metavar="FIELD")
+    add_timeout(p)
     p.set_defaults(func=cmd_get)
 
     p = sub.add_parser(
@@ -1103,27 +1224,35 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("assignments", nargs="+", metavar="FIELD=VALUE")
     p.add_argument("--save", action="store_true", help="Also save to NVS after applying")
+    add_timeout(p)
     p.set_defaults(func=cmd_set)
 
-    p = sub.add_parser("preset", help="Apply a named Magic Trackpad fit preset")
+    p = sub.add_parser("preset", help="Apply a named scroll or pointer preset")
     p.add_argument("name", nargs="?", help="Preset name")
     p.add_argument("--list", action="store_true", help="List available presets")
     p.add_argument("--save", action="store_true", help="Also save to NVS after applying")
+    add_timeout(p)
     p.set_defaults(func=cmd_preset)
 
-    p = sub.add_parser("save", help="Persist current RAM settings to NVS")
+    p = sub.add_parser("save", help="Persist current RAM settings to NVS (10 s timeout)")
+    add_timeout(p)
     p.set_defaults(func=cmd_save)
 
     p = sub.add_parser("revert", help="Restore saved baseline (or DT defaults)")
+    add_timeout(p)
     p.set_defaults(func=cmd_revert)
 
-    p = sub.add_parser("reset", help="Delete saved settings and restore DT defaults")
+    p = sub.add_parser(
+        "reset", help="Delete saved settings and restore DT defaults (10 s timeout)"
+    )
+    add_timeout(p)
     p.set_defaults(func=cmd_reset)
 
     p = sub.add_parser(
         "export-dts",
         help="Print current device values in roBa.dtsi paste format",
     )
+    add_timeout(p)
     p.set_defaults(func=cmd_export_dts)
 
     return parser
@@ -1137,12 +1266,22 @@ def main(argv: Optional[Sequence[str]] = None, *, transport: object = None) -> i
         list_presets()
         return 0
 
+    timeout_override = getattr(args, "timeout_ms", None)
+    if timeout_override is None:
+        timeout_override = getattr(args, "global_timeout_ms", None)
+    default_timeout = timeout_override if timeout_override is not None else READ_TIMEOUT_MS
+    slow_timeout = timeout_override if timeout_override is not None else SAVE_TIMEOUT_MS
+
     own_transport = transport is None
     active = transport
     try:
         if own_transport:
             active = WindowsHidTransport.open()
-        client = TuneClient(active)  # type: ignore[arg-type]
+        client = TuneClient(  # type: ignore[arg-type]
+            active,
+            default_timeout_ms=int(default_timeout),
+            slow_timeout_ms=int(slow_timeout),
+        )
         return int(args.func(client, args))
     except TuneError as exc:
         print(f"roba_tune: error: {exc}", file=sys.stderr)

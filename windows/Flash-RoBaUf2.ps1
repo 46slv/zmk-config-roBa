@@ -60,7 +60,7 @@ param(
     [int]$TimeoutSec = 20,
     [string]$ExpectedSha256,
     [string]$ExpectedBuildId,
-    [string[]]$ExpectedBoardId = @('nRF52840-SeeedXiao-v1', 'nRF52840-SeeedXiaoSense-v1'),
+    [string[]]$ExpectedBoardId = @('Seeed_XIAO_nRF52840_Sense', 'Seeed_XIAO_nRF52840', 'nRF52840-SeeedXiao-v1', 'nRF52840-SeeedXiaoSense-v1'),
     [switch]$ValidateOnly,
     [switch]$AllowSettingsReset,
     [switch]$SkipVerifyBuildId,
@@ -74,6 +74,28 @@ $ErrorActionPreference = 'Stop'
 function Fail([string]$Message, [int]$Code = 1) {
     [Console]::Error.WriteLine("ERROR: $Message")
     exit $Code
+}
+
+function Get-RoBaSha256Hex([byte[]]$Bytes) {
+    # Use .NET directly so validation does not depend on PowerShell utility
+    # cmdlet module auto-loading under PS5.1 or PS7.
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $hash = $sha.ComputeHash($Bytes)
+    } finally {
+        $sha.Dispose()
+    }
+    return ([BitConverter]::ToString($hash).Replace('-', '').ToLowerInvariant())
+}
+
+function Test-RoBaPathSafe([string]$Path) {
+    # Accessing a vanished USB drive can throw in PS7 providers; treat any
+    # error as "path is not present".
+    try {
+        return [bool](Test-Path -LiteralPath $Path)
+    } catch {
+        return $false
+    }
 }
 
 # ------------------------------------------------------------ argument checks
@@ -241,7 +263,7 @@ for ($off = 0; $off -lt $len; $off += 512) {
     }
 }
 
-$actualSha256 = (Get-FileHash -LiteralPath $uf2Path -Algorithm SHA256).Hash.ToLowerInvariant()
+$actualSha256 = (Get-RoBaSha256Hex -Bytes $bytes).ToLowerInvariant()
 if ($ExpectedSha256 -and $actualSha256 -cne $ExpectedSha256) {
     Fail "SHA-256 mismatch: actual $actualSha256, expected $ExpectedSha256." 2
 }
@@ -268,8 +290,8 @@ function Get-Uf2Volumes {
     foreach ($disk in $disks) {
         if ($disk.DeviceID -notmatch '^[A-Z]:$') { continue }
         $root = "$($disk.DeviceID)\"
-        $infoPath = Join-Path $root 'INFO_UF2.TXT'
-        if (-not (Test-Path -LiteralPath $infoPath -PathType Leaf)) { continue }
+        $infoPath = [IO.Path]::Combine($root, 'INFO_UF2.TXT')
+        if (-not (Test-RoBaPathSafe $infoPath)) { continue }
         $info = @{}
         try {
             foreach ($line in (Get-Content -LiteralPath $infoPath -ErrorAction Stop)) {
@@ -407,7 +429,7 @@ if ($target.Model -and $target.Model -notlike '*XIAO nRF52840*') {
 }
 
 # --------------------------------------------------------------------- write
-$dest = Join-Path $target.Root ([IO.Path]::GetFileName($uf2Path))
+$dest = [IO.Path]::Combine($target.Root, [IO.Path]::GetFileName($uf2Path))
 $written = 0
 $writeError = $null
 try {
@@ -438,7 +460,7 @@ if ($writeError) {
 # The bootloader resets as soon as it accepts the final UF2 block, so the
 # drive normally disappears before Windows confirms the last write.
 $gone = $false
-$infoPath = Join-Path $target.Root 'INFO_UF2.TXT'
+$infoPath = [IO.Path]::Combine($target.Root, 'INFO_UF2.TXT')
 $deadlineRemoval = (Get-Date).AddSeconds(10)
 while ((Get-Date) -lt $deadlineRemoval) {
     try {

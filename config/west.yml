@@ -65,7 +65,7 @@ manifest:
     # https://github.com/46slv/zmk-input-processor-roba-scroll
     - name: zmk-input-processor-roba-scroll
       remote: 46slv
-      revision: f09661cda6a197553005802df1ef74a006507bf9
+      revision: d43b44a1467514a57ac8df7b4205d7a845e28146
       path: modules/zmk-input-processor-roba-scroll
 
   self:

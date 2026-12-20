@@ -114,10 +114,11 @@
     compatible = "zmk,input-listener";
     input-processors = <&zip_mouse_gesture>;
 
-    /* Must precede auto-mouse-layer: layer 0 (DEFAULT) is always active and
-     * both overrides use process-next, so an earlier auto-mouse-layer would
-     * also apply its cursor scalers/acceleration to scroll-layer X/Y before
-     * the mapper (and a second time while MOUSE layer 7 is active). */
+    /* Keep scroller first so scroll-layer X/Y are mapped to WHEEL/HWHEEL
+     * before the cursor chain.  auto-mouse-layer targets only DEFAULT
+     * (layer 0, always active) so it runs exactly once per event; the old
+     * <DEFAULT MOUSE> mask applied the cursor chain twice whenever the
+     * auto-mouse layer 7 was active. */
     scroller {
         layers = <11>;
         input-processors =
@@ -128,11 +129,9 @@
     };
 
     auto-mouse-layer {
-        layers = <DEFAULT MOUSE>;
+        layers = <DEFAULT>;
         input-processors =
-            <&zip_x_scaler 70 100>,
-            <&zip_y_scaler 80 100>,
-            <&pointer_accel>,
+            <&roba_pointer>,
             <&zip_temp_layer MOUSE 50000>;
 
         process-next;
